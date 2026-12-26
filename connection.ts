@@ -25,7 +25,7 @@ export function connect(migrate = false) {
     connectionTimeoutMillis: 15000,
     onConnect: async (client) => {
       await client.query(
-        privateStage ? "SET search_path=basqo_stage" : "SET search_path=basqo",
+        privateStage ? "SET search_path=basqo_review" : "SET search_path=basqo",
       );
       await client.query("SET statement_timeout=10000");
     },

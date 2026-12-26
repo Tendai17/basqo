@@ -2,9 +2,7 @@
 
 Standalone full-stack marketplace for Zimbabwe. The client, Express API and PostgreSQL migrations are in this repository. Use Node 24 and run commands from the repository root.
 
-[Existing private staging service](https://basqo-stage.onrender.com/) · [Original deployment source](https://github.com/Tendai17/basabloom/tree/f808978be715377e17e53f6181c2d1f9bffbcbfb/basqo)
-
-For the existing private staging site use the browser username `basqo` and the access key in the owner's Render dashboard. Keep the key private. This review deployment uses a separate Supabase schema. No real email or payments.
+Private staging uses a separate Supabase schema. Real email and payments are disabled.
 
 ## Try on a phone
 
