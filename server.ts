@@ -7,7 +7,12 @@ import {
   IdentityFailure,
 } from "./identity.ts";
 import type { Session } from "@supabase/supabase-js";
-import { finishProfile, publicProvider, draft } from "./profiles.ts";
+import {
+  finishProfile,
+  publicProvider,
+  draft,
+  skillsField,
+} from "./profiles.ts";
 import { sideOf } from "./src/shared.ts";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
@@ -68,7 +73,7 @@ const terms = z.object({
   category: text,
   area: text,
   mode,
-  skills: optional,
+  skills: skillsField,
   delivery: text,
   start: optional,
   duration: z.coerce.number().int().min(5).max(43200).default(60),
@@ -506,6 +511,22 @@ app.use("/api", async (r, res) => {
       ensure(me.verified, "Verify your account before setup.", 403);
       const side = sideOf(resource);
       ensure(side, "Choose a portal.", 400);
+      if (path === "profile/provider/skills") {
+        ensure(me.provider, "Complete your provider profile first.", 403);
+        const skills = skillsField.parse(b.skills);
+        ensure(skills, "Add at least one skill.");
+        const updated = await one(
+          "update accounts set provider=jsonb_set(provider,'{skills}',to_jsonb($1::text)) where id=$2 and active and provider is not null and provider->>'skills'=$3 and not (onboarding ? 'providerDraft') returning id",
+          skills,
+          uid,
+          z.string().max(1000).parse(b.previous),
+        );
+        ensure(
+          updated,
+          "Your profile changed. Refresh or finish editing your draft first.",
+        );
+        return {};
+      }
       if (path === "profile/" + side + "/draft") {
         const content = draft.parse(b);
         await rows(
@@ -670,6 +691,11 @@ app.use("/api", async (r, res) => {
         kind === "service" ? me.provider : me.client,
         "Complete your profile first.",
       );
+      if (kind === "quick" && t.category === "Other")
+        ensure(
+          t.skills,
+          "Add a skill to match this quick job with a provider.",
+        );
       const status = b.draft ? "draft" : "open";
       const expires =
         kind === "quick" ? new Date(z.iso.datetime().parse(b.expires)) : null;

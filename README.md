@@ -6,6 +6,14 @@ Sign in with your own Supabase email and password. This deployment uses a separa
 
 Standalone full-stack marketplace for Zimbabwe. Use Node 24 and run commands from the repository root. Deployment is manual from main.
 
+## Services and custom skills
+
+Browse [the catalogue](https://basqo.onrender.com/categories) by category, skill or field of work. The catalogue offers suggestions. Listings and prices come from providers. Enter a skill and select **List a service** or **Post a job** to start with that skill.
+
+In [the provider portal](https://basqo.onrender.com/work), choose **Add or edit skills**, type a custom skill and press **Add**, then **Save public skills**. Select a saved skill to create an offer. Set the scope, price and delivery terms before publishing. If a profile draft is open, resume it to change skills there. Only publish skills you are authorized to offer. Do not put contact details into public skill names.
+
+The catalogue and aliases live in `src/catalogue.ts`. Profiles and posts keep their existing comma-separated format. Quick jobs in Other require an explicit skill so unrelated providers do not qualify solely by selecting Other. Standard jobs remain open to all providers.
+
 ## Join from a phone
 
 Choose **Join free**, select a portal and use your email address and a unique password of 10 or more characters. If asked to confirm, open the latest email in the same browser or enter its one-time code. Supabase requires a custom SMTP sender to deliver mail outside the project team. See [email configuration](docs/auth-setup.md).

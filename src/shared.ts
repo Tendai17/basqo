@@ -1,3 +1,5 @@
+import { listingPath, skillKey, skillList } from "./catalogue.ts";
+export { categories } from "./catalogue.ts";
 export const brand = {
   name: "Basqo",
   line: "Find help. Find work.",
@@ -5,17 +7,6 @@ export const brand = {
   zone: "Africa/Harare",
   locale: "en-ZW",
 };
-export const categories = [
-  "Photography",
-  "Design",
-  "Home repairs",
-  "Web & tech",
-  "Writing",
-  "Tutoring",
-  "Cleaning",
-  "Events",
-  "Business support",
-];
 export type Profile = {
   type?: string;
   title?: string;
@@ -103,17 +94,21 @@ export function match(t: Terms, p: Profile, available = false) {
       .split(/[,;]+/)
       .map((x) => x.trim())
       .filter(Boolean);
-  const skills = words(t.skills).some((x) => words(p.skills).includes(x)),
-    category = t.category === p.category;
+  const offered = new Set(
+    skillList([p.skills, p.services, p.title].join(",")).map(skillKey),
+  );
+  const skills = skillList(t.skills).some((x) => offered.has(skillKey(x))),
+    category = t.category !== "Other" && t.category === p.category;
   const area =
     (p.mode === "Both" || p.mode === t.mode) &&
     (t.mode === "Remote" ||
       words(p.area).includes(t.area.toLowerCase().trim()));
   const signals: [string, number, boolean][] = [
-    ["Category", 20, category],
     ["Location", 15, area],
     ["Rate", 10, p.rate <= t.cents],
   ];
+  if (t.category !== "Other" || !t.skills)
+    signals.unshift(["Category", 20, category]);
   if (t.skills) signals.push(["Skills", 45, skills]);
   if (t.start) signals.push(["Available now", 10, available]);
   const yes = signals.filter((s) => s[2]),
@@ -154,6 +149,16 @@ export function homeFor(side: Side) {
 // Navigation only. Authorization is always rechecked on the server.
 export function allowedReturn(side: Side, value: unknown) {
   if (typeof value !== "string") return "";
+  const editor =
+    side === "provider" ? "/me/services/new" : "/jobs/new/standard";
+  if (value.startsWith(editor + "?") && value.length <= 1200) {
+    const params = new URLSearchParams(value.slice(editor.length + 1));
+    return listingPath(
+      side === "provider",
+      params.get("category") || "",
+      params.get("skill") || "",
+    );
+  }
   const common = /^\/(?:inbox|saved|account|orders(?:\/[a-f0-9-]{36})?)$/;
   const specific =
     side === "client"

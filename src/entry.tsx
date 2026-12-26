@@ -1,3 +1,4 @@
+import { SkillPicker } from "./skills";
 import { useEffect, useState, type ReactNode, type FormEvent } from "react";
 import {
   ArrowRight,
@@ -434,12 +435,15 @@ export function Setup({ side }: { side: Side }) {
     mine = me.onboarding || {};
   const saved = provider ? mine.providerDraft : mine.clientDraft,
     details = provider ? mine.providerPrivate : mine.clientPrivate;
+  const preset = new URLSearchParams(next.split("?")[1] || "");
+  const presetCategory = preset.get("category") || "";
   const initial: Values = {
     display: me.name === "Basqo member" ? "" : me.name,
     languages: "English",
     mode: "Both",
     unit: "per project",
-    category: categories[0],
+    category: categories.includes(presetCategory) ? presetCategory : "Other",
+    [provider ? "skills" : "needs"]: preset.get("skill") || "",
     ...Object.fromEntries(
       Object.entries(existing || {}).map(([k, v]) => [k, String(v)]),
     ),
@@ -615,13 +619,7 @@ export function Setup({ side }: { side: Side }) {
           "Search or type your industry",
         )}
         <datalist id="industries">
-          {[
-            ...categories,
-            "Retail",
-            "Hospitality",
-            "Construction",
-            "Other",
-          ].map((x) => (
+          {[...categories, "Retail", "Hospitality", "Construction"].map((x) => (
             <option key={x}>{x}</option>
           ))}
         </datalist>
@@ -726,13 +724,12 @@ export function Setup({ side }: { side: Side }) {
           false,
           "Portraits, product shoots, events",
         )}
-        {field(
-          "skills",
-          "Skills and aliases, separated by commas",
-          "area",
-          false,
-          "Photography, portraits, editing",
-        )}
+        <SkillPicker
+          initial={v.skills}
+          category={v.category}
+          required
+          onChange={(value) => change("skills", value)}
+        />
         {field("experience", "Experience", "text", false, "3 years")}
         {field("bio", "Public bio", "area")}
         <button
@@ -780,6 +777,13 @@ export function Setup({ side }: { side: Side }) {
             "per hour",
             "per day",
             "per session",
+            "per item",
+            "per visit",
+            "per lesson",
+            "per event",
+            "per kilometre",
+            "per square metre",
+            "per month",
           ])}
         </div>
         {field("portfolio", "Portfolio highlights", "area", true)}
@@ -788,20 +792,12 @@ export function Setup({ side }: { side: Side }) {
     ) : (
       <>
         <h2>What help do you need?</h2>
-        {field(
-          "needs",
-          firm ? "Typical hiring needs" : "Services or skills",
-          "area",
-          true,
-          "Photography, repairs, tutoring…",
-        )}
-        <button
-          type="button"
-          className="more"
-          onClick={() => change("needs", "Just browsing")}
-        >
-          I’m just browsing
-        </button>
+        <SkillPicker
+          initial={v.needs}
+          browsing
+          label={firm ? "Typical hiring needs" : "Services or skills"}
+          onChange={(value) => change("needs", value)}
+        />
         {field("mode", "Where do you need help?", "text", false, "", [
           "Both",
           "On-site",

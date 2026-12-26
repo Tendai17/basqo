@@ -1,3 +1,4 @@
+import { skillText } from "./src/catalogue.ts";
 import { z } from "zod";
 import { categories, type Side } from "./src/shared.ts";
 const name = z.string().trim().min(1).max(120);
@@ -36,8 +37,11 @@ const firm = z.object({
   website: z.union([z.literal(""), z.url({ protocol: /^https$/ })]).default(""),
   teamSize: optional,
 });
+export const skillsField = brief
+  .transform(skillText)
+  .pipe(z.string().max(1000));
 const client = z.object({
-  needs: brief,
+  needs: skillsField,
   mode: z.enum(["Remote", "On-site", "Both"]),
   preferences: brief,
 });
@@ -46,7 +50,7 @@ const provider = z.object({
   services: brief.pipe(z.string().min(1)),
   category: z.enum(categories),
   experience: name,
-  skills: brief.pipe(z.string().min(1)),
+  skills: skillsField.pipe(z.string().min(1, "Add at least one skill.")),
   bio: brief.pipe(z.string().min(1)),
   area: name,
   mode: z.enum(["Remote", "On-site", "Both"]),

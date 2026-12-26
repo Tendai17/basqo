@@ -1,3 +1,13 @@
+import { Categories, Directory, Icon, SkillPicker } from "./skills";
+import {
+  catalogue,
+  containsSkill,
+  listingPath,
+  knownSkills,
+  skillList,
+  skillText,
+  categoryFor,
+} from "./catalogue";
 import {
   Auth,
   Choices,
@@ -42,15 +52,6 @@ import {
   ArrowRight,
   ArrowLeft,
   Search,
-  Camera,
-  Palette,
-  Wrench,
-  CodeXml,
-  PenLine,
-  GraduationCap,
-  Brush,
-  PartyPopper,
-  ChartColumn,
   Store,
   FileText,
   Zap,
@@ -158,26 +159,6 @@ const C = createContext<{
   busy: boolean;
 }>(null!);
 export const useApp = () => useContext(C);
-const icons = [
-  Camera,
-  Palette,
-  Wrench,
-  CodeXml,
-  PenLine,
-  GraduationCap,
-  Brush,
-  PartyPopper,
-  ChartColumn,
-];
-function Icon({ name }: { name: string }) {
-  const i = categories.indexOf(name),
-    I = icons[i] || FileText;
-  return (
-    <span className={"bubble tone" + (i % 4)}>
-      <I />
-    </span>
-  );
-}
 function A({
   to,
   children,
@@ -345,25 +326,6 @@ function Logo() {
     </Link>
   );
 }
-function Categories({ all = false }) {
-  return (
-    <div className="categories">
-      {categories.slice(0, all ? undefined : 4).map((n) => (
-        <Link
-          key={n}
-          to={"/services?category=" + encodeURIComponent(n)}
-          className="card"
-        >
-          <div className="between">
-            <Icon name={n} />
-            <ArrowUpRight />
-          </div>
-          <h3>{n}</h3>
-        </Link>
-      ))}
-    </div>
-  );
-}
 const ways = [
   ["Book a service", "Pick a package and request a date.", "/services", Store],
   [
@@ -479,7 +441,7 @@ function Welcome() {
       <div className="between">
         <h2>Explore services</h2>
         <Link className="more" to="/categories">
-          <ArrowUpRight /> See all
+          <ArrowUpRight /> All categories
         </Link>
       </div>
       <Categories />
@@ -523,6 +485,17 @@ function Cards({ posts }: { posts: Post[] }) {
               {p.name} · {t.mode} · {t.area}
             </small>
             <p className="clip">{t.scope}</p>
+            {!!t.skills && (
+              <div className="skillTags">
+                {skillList(t.skills)
+                  .slice(0, 3)
+                  .map((skill) => (
+                    <span key={skill} className="skillChip active">
+                      {skill}
+                    </span>
+                  ))}
+              </div>
+            )}
             {m && (
               <small>
                 {m.score}% match · {m.reasons.join(" · ")}
@@ -545,6 +518,11 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
     q = new URLSearchParams(location.search),
     get = (k: string) => q.get(k) || "",
     profile = s.me?.provider;
+  const filterCategory = categories.includes(get("category"))
+    ? get("category")
+    : categoryFor(get("q"));
+  const offer = listingPath(true, filterCategory, get("q"));
+  const hire = listingPath(false, filterCategory, get("q"));
   const posts = s.posts.filter((p) => {
     const t = p.terms;
     return (
@@ -552,10 +530,16 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
       !p.target &&
       (jobs ? p.kind !== "service" : p.kind === "service") &&
       (!p.expires || Date.parse(p.expires) > Date.now()) &&
-      [t.title, t.category, t.skills, t.area, t.scope, p.name]
-        .join(" ")
-        .toLowerCase()
-        .includes(get("q").toLowerCase()) &&
+      containsSkill(
+        get("q"),
+        t.title,
+        t.category,
+        t.skills,
+        t.area,
+        t.scope,
+        p.name,
+        ...(t.packages || []).map((pkg) => pkg.title),
+      ) &&
       t.area.toLowerCase().includes(get("area").toLowerCase()) &&
       (!get("category") ||
         get("category") === "All categories" ||
@@ -585,20 +569,29 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
       }
     >
       <div className="actions">
+        <Link to="/categories">
+          All categories <ArrowUpRight />
+        </Link>
         {jobs ? (
           <>
             <A to="/work">Provider dashboard</A>
-            <A to="/me/services/new" tone="outline">
+            <A to={offer} tone="outline">
               List a service
             </A>
           </>
         ) : (
           <>
-            <A to="/jobs/new">
+            <A to={get("q") || filterCategory ? hire : "/jobs/new"}>
               <Plus /> Post a job
             </A>
-            <A tone="outline" to="/people">
+            <A
+              tone="outline"
+              to={"/people?q=" + encodeURIComponent(get("q") || filterCategory)}
+            >
               Browse providers
+            </A>
+            <A tone="outline" to={offer}>
+              List a service
             </A>
           </>
         )}
@@ -651,7 +644,11 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
                 Try another area or category, or{" "}
                 {jobs ? "publish a service" : "post a job"}.
               </p>
-              <A to={jobs ? "/me/services/new" : "/jobs/new"}>
+              <A
+                to={
+                  jobs ? offer : get("q") || filterCategory ? hire : "/jobs/new"
+                }
+              >
                 {jobs ? "List a service" : "Post a job"}
               </A>
             </Empty>
@@ -669,6 +666,14 @@ function Editor({ kind, post }: { kind: string; post?: Post }) {
     t = post?.terms,
     service = kind === "service",
     quick = kind === "quick";
+  const preset = new URLSearchParams(location.search);
+  const requested = preset.get("category") || "";
+  const [category, setCategory] = useState(
+    t?.category ||
+      (categories.includes(requested)
+        ? requested
+        : (service && s.me?.provider?.category) || "Other"),
+  );
   const [review, set] = useState<Fields>(),
     [count, setCount] = useState(t?.packages?.length || 0);
   const save = (v: Fields, draft: boolean) =>
@@ -722,14 +727,34 @@ function Editor({ kind, post }: { kind: string; post?: Post }) {
           <Field
             name="title"
             label="Title"
-            val={t?.title}
+            val={
+              t?.title ??
+              (service ? (preset.get("skill") || "").slice(0, 100) : "")
+            }
             hint="e.g. Café menu photography"
           />
-          <Field
-            name="category"
-            label="Category"
-            options={[...categories, "Other"]}
-            val={t?.category || s.me?.provider?.category}
+          <label>
+            Category
+            <select
+              name="category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              {(!categories.includes(category)
+                ? [category, ...categories]
+                : categories
+              ).map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <SkillPicker
+            initial={
+              t?.skills ?? skillText((preset.get("skill") || "").slice(0, 100))
+            }
+            required={quick && category === "Other"}
+            category={category}
+            preferred={service ? s.me?.provider?.skills : undefined}
           />
           <Field
             name="scope"
@@ -750,12 +775,6 @@ function Editor({ kind, post }: { kind: string; post?: Post }) {
           >
             <Sparkles /> Add writing prompts
           </button>
-          <Field
-            name="skills"
-            label="Skills, separated by commas (optional)"
-            optional
-            val={t?.skills}
-          />
           <div className="grid">
             <Field
               name="mode"
@@ -1455,7 +1474,7 @@ function Gate({ role }: { role?: Side }) {
   } = useApp();
   const action = (mode: string) =>
     role
-      ? route(role, mode, location.pathname)
+      ? route(role, mode, location.pathname + location.search)
       : "/" + mode + "?next=" + encodeURIComponent(location.pathname);
   const draft =
     role === "client"
@@ -1512,6 +1531,78 @@ function Orders({ provider }: { provider?: boolean }) {
         <Empty>No agreements yet.</Empty>
       )}
     </div>
+  );
+}
+function ProviderSkills({ profile }: { profile: Profile }) {
+  const { act, busy, s } = useApp();
+  const [editing, setEditing] = useState(false);
+  const hasDraft = !!s.me?.onboarding?.providerDraft;
+  return (
+    <section className="card stack">
+      <div className="between">
+        <h3>Your skills</h3>
+        {hasDraft ? (
+          <Link to="/join/provider">Resume profile edit</Link>
+        ) : (
+          <button type="button" onClick={() => setEditing(!editing)}>
+            {editing ? "Cancel" : "Add or edit skills"}
+          </button>
+        )}
+      </div>
+      {editing && !hasDraft ? (
+        <form
+          className="stack"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            if (
+              await act("profile/provider/skills", {
+                skills: fields.get("skills"),
+                previous: profile.skills,
+              })
+            )
+              setEditing(false);
+          }}
+        >
+          <SkillPicker
+            required
+            initial={profile.skills}
+            category={profile.category}
+            label="Public skills"
+          />
+          <small>
+            Clients can find these skills on your profile. Existing listings and
+            agreements keep their original terms.
+          </small>
+          <button className="btn" disabled={busy}>
+            Save public skills
+          </button>
+        </form>
+      ) : (
+        <>
+          <small>
+            Choose a skill to list it as a service. Set your price and describe
+            what you’ll deliver.
+          </small>
+          <div className="skillTags">
+            {skillList(profile.skills).map((skill) => (
+              <Link
+                className="skillChip active"
+                key={skill}
+                to={listingPath(
+                  true,
+                  categoryFor(skill) || profile.category,
+                  skill,
+                )}
+              >
+                <Plus />
+                {skill}
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 function Dashboard({ work }: { work: boolean }) {
@@ -1609,6 +1700,7 @@ function Dashboard({ work }: { work: boolean }) {
           <Bookmark /> Saved
         </Link>
       </div>
+      {work && <ProviderSkills profile={me.provider} />}
       {work && recommendations.length > 0 && (
         <>
           <h2>Recommended jobs</h2>
@@ -1880,8 +1972,24 @@ function Screen() {
     );
   if (section === "categories")
     return (
-      <Page title="Service categories" wide>
-        <Categories all />
+      <Page
+        title="Service categories"
+        wide
+        sub={
+          catalogue.length +
+          " categories and " +
+          knownSkills.length +
+          " suggested skills. Search for work, find help or list your own service."
+        }
+      >
+        <Directory
+          community={s.people.map((person) => person.provider.skills)}
+          services={s.posts
+            .filter(
+              (p) => p.kind === "service" && p.status === "open" && !p.target,
+            )
+            .map((p) => p.terms.skills)}
+        />
       </Page>
     );
   if (section === "auth" && id === "callback") return <Callback />;
@@ -1904,11 +2012,15 @@ function Screen() {
     const people = s.people.filter(({ id: personId, name, provider: p }) =>
       id
         ? personId === id
-        : [name, p.category, p.services, p.title, p.skills, p.bio]
-            .join(" ")
-            .toLowerCase()
-            .includes(keywords) &&
-          [p.area, p.mode].join(" ").toLowerCase().includes(area),
+        : containsSkill(
+            keywords,
+            name,
+            p.category,
+            p.services,
+            p.title,
+            p.skills,
+            p.bio,
+          ) && [p.area, p.mode].join(" ").toLowerCase().includes(area),
     );
     return (
       <Page wide title="Service providers">
@@ -1966,9 +2078,18 @@ function Screen() {
                 <small>
                   {p.mode} · {p.area} · {p.languages}
                 </small>
-                <small>
-                  {p.skills} · {p.schedule}
-                </small>
+                <div className="skillTags">
+                  {skillList(p.skills).map((skill) => (
+                    <Link
+                      className="skillChip"
+                      key={skill}
+                      to={"/people?q=" + encodeURIComponent(skill)}
+                    >
+                      {skill}
+                    </Link>
+                  ))}
+                </div>
+                <small>{p.schedule}</small>
                 <p>{p.portfolio}</p>
                 {Date.parse(available) > s.now && <Timer expires={available} />}
                 <Reviews uid={id} />

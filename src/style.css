@@ -996,3 +996,134 @@ details {
     padding: 14px;
   }
 }
+
+/* The catalogue and onboarding share the same keyboard-accessible skill controls. */
+.catalogueGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.catalogueGrid .between {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.categoryTitle {
+  color: var(--ink);
+}
+.catalogueSearch {
+  gap: 12px;
+}
+.skillCallout {
+  background: var(--soft);
+  border-radius: 19px;
+  padding: 22px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.skillCallout .grow {
+  flex-basis: min(320px, 100%);
+  overflow-wrap: anywhere;
+}
+.skillCallout small {
+  margin-top: 6px;
+}
+.skillPicker {
+  display: grid;
+  gap: 10px;
+}
+.skillPicker small {
+  line-height: 1.45;
+}
+.skillPicker [role="alert"] {
+  color: #952629;
+}
+.skillInput {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.skillInput input {
+  flex: 1 1 0;
+}
+.skillInput .btn {
+  flex-shrink: 0;
+  padding: 10px 14px;
+}
+.skillInput .btn:disabled {
+  cursor: default;
+}
+.skillTags {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.skillTags:empty {
+  display: none;
+}
+.skillChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  max-width: 100%;
+  background: #fff;
+  color: #49445e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 7px 12px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.skillChip.active,
+.skillChip:hover {
+  color: #4926be;
+  background: var(--soft);
+  border-color: #d8cdfd;
+  text-decoration: none;
+}
+.skillChip[aria-pressed="true"] {
+  background: var(--vio);
+  color: #fff;
+  border-color: var(--vio);
+}
+.skillChip svg {
+  width: 15px;
+  height: 15px;
+}
+span.skillChip {
+  min-height: 0;
+  padding: 5px 10px;
+}
+@media (max-width: 520px) {
+  .catalogueSearch .skillInput {
+    flex-direction: column;
+  }
+  .catalogueSearch .skillInput input {
+    flex: auto;
+  }
+  .skillCallout {
+    padding: 18px;
+  }
+  .skillCallout .actions,
+  .skillCallout .btn {
+    width: 100%;
+  }
+  .skillInput .btn {
+    padding-inline: 10px;
+  }
+  .skillPicker input::placeholder {
+    font-size: 13px;
+  }
+  .skillChip {
+    min-height: 40px;
+  }
+}
