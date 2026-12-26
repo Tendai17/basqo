@@ -135,7 +135,9 @@ export function Callback() {
             Open your latest link in the browser where you requested it. If your
             address is confirmed, sign in with your password.
           </p>
-          <Link to="/login">Choose a portal and try again</Link>
+          <Link className="btn" to="/login">
+            Sign in with password
+          </Link>
         </>
       )}
     </Page>
@@ -148,7 +150,8 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     mode === "recover" && new URLSearchParams(query).get("reset") === "1";
   const [reset, setReset] = useState(fromLink),
     [show, toggle] = useState(false),
-    [wait, setWait] = useState(0),
+    [useCode, setUseCode] = useState(false),
+    [wait, setWait] = useState(mode === "verify" && s.managed ? 60 : 0),
     [sent, setSent] = useState(false);
   const join = mode === "join",
     login = mode === "login",
@@ -157,6 +160,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     basic = login || join,
     next = useNext(side);
   const preview = s.local || s.privateStage;
+  const waitingForEmail = !preview && (verify || (reset && !fromLink));
   useEffect(() => {
     document.title =
       label(side) +
@@ -173,9 +177,11 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
   const heading = verify
     ? preview
       ? "Confirm your preview account"
-      : "Verify your email"
+      : "Check your email"
     : recover
-      ? "Reset your password"
+      ? waitingForEmail
+        ? "Check your email"
+        : "Reset your password"
       : join
         ? "Join as a " + label(side).toLowerCase()
         : label(side) + " sign in";
@@ -240,23 +246,50 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             Choose a unique password. No mail is sent.
           </small>
         )}
-        {verify && (
+        {preview && verify && (
           <p>
-            {preview
-              ? "The code below is for the private preview only. It does not verify a real email address."
-              : "Check your inbox and spam folder. Open the confirmation link in this browser, or enter the code if your email includes one."}
+            The code below is for the private preview only. It does not verify a
+            real email address.
           </p>
         )}
-        {reset && !fromLink && (
-          <p>
-            If this address has an account, open the reset link in this browser
-            or use the recovery code in your email.
-          </p>
+        {waitingForEmail && (
+          <>
+            <p role="status">
+              {verify
+                ? "For a new account, open the confirmation link in your email once. The link confirms your address without a separate code."
+                : "If your address has an account, open the password reset link in this browser. You won’t need a separate code."}
+            </p>
+            {verify && (
+              <>
+                <p>
+                  Already confirmed your email? Sign in with your password, even
+                  if the link didn’t bring you back to Basqo.
+                </p>
+                <Link className="btn" to={route(side, "login", next)}>
+                  Sign in with password <ArrowRight />
+                </Link>
+              </>
+            )}
+            <button
+              type="button"
+              className="btn outline"
+              aria-expanded={useCode}
+              aria-controls="email-form"
+              onClick={() => setUseCode(!useCode)}
+            >
+              {useCode ? "Hide code entry" : "My email includes a code"}
+            </button>
+          </>
         )}
         {login && new URLSearchParams(query).has("updated") && (
           <p role="status">Password updated. Sign in with your new password.</p>
         )}
-        <form className="stack" onSubmit={submit}>
+        <form
+          id="email-form"
+          className="stack"
+          onSubmit={submit}
+          style={waitingForEmail && !useCode ? { display: "none" } : undefined}
+        >
           {!verify && !fromLink && (
             <label>
               Email address
@@ -279,6 +312,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                 key={sessionStorage.testCode}
                 name="code"
                 autoComplete="one-time-code"
+                inputMode={preview ? "text" : "numeric"}
                 required
                 defaultValue={preview && verify ? sessionStorage.testCode : ""}
               />
@@ -321,7 +355,9 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
           )}
           <button className="btn" disabled={busy}>
             {verify
-              ? "Verify"
+              ? preview
+                ? "Verify"
+                : "Verify code"
               : join
                 ? "Create account"
                 : recover
@@ -350,7 +386,11 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                   : "Resend email"}
             </button>
             {sent && (
-              <small role="status">Use the latest email to continue.</small>
+              <small role="status">
+                {preview
+                  ? "Use the latest code."
+                  : "Check your inbox and spam folder. Only unconfirmed accounts need a new confirmation email."}
+              </small>
             )}
           </>
         )}
@@ -361,7 +401,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
               {join ? "Sign in" : "Join free"}
             </Link>
           </p>
-        ) : s.me && !s.me.verified ? (
+        ) : waitingForEmail && verify ? null : s.me && !s.me.verified ? (
           <button
             type="button"
             onClick={() =>
