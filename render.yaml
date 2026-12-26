@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: basqo
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /readyz
+    autoDeployTrigger: "off"
+    envVars:
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: ISOLATED_STAGING, value: "true" }
+      - { key: BASQO_STAGE, value: private }
+      - { key: SESSION_KEY, generateValue: true }
+      - { key: STAGING_ACCESS_KEY, generateValue: true }
+      - { key: SUPABASE_DB_URL, sync: false }
+      - { key: DB_CA, sync: false }
