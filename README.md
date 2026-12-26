@@ -86,6 +86,10 @@ A database operator must confirm identity and choose the minimum role. Enroll a 
 ## Remaining release gates
 
 - No active hosted checkout, escrow, gateway webhooks, refunds or automatic settlement. Fees stay at zero. Paynow requires merchant approval and provider-specific settlement review, callback validation and independent transaction status checks. Zimbabwe was absent from Stripe's supported country list at review. Confirm Connect and payout eligibility separately. Never infer success from a browser return. No gateway sandbox was run. See [Paynow](https://developers.paynow.co.zw/docs/paynow/paynow_api/), [Stripe](https://stripe.com/global) and [Connect](https://docs.stripe.com/connect).
-- In-app notices are active. SMTP requires configuration. Device push, digest preferences, device draft synchronization and optional AI are unavailable. Drafts are server-side. Participant-only JPEG, PNG and WebP images are resized and re-encoded as WebP in private PostgreSQL storage. Monitor database usage. Other file types are disabled. Public media galleries are incomplete.
+- In-app notices are active. SMTP requires configuration. Device push is optional with VAPID. Digest preferences, device draft synchronization and optional AI are unavailable. Drafts are server-side. Participant-only JPEG, PNG and WebP images are resized and re-encoded as WebP in private PostgreSQL storage. Monitor database usage. Other file types are disabled. Public media galleries are incomplete.
 - The staff queue supports decisions and listing closure. Full dispute resolution, finance reconciliation, account moderation, category and template tools, retention and complete user exports remain pending. Full automated import, authenticated legacy upgrades, production monitoring and backup exercises are pending.
 - Review name, image and domain rights, local languages, privacy, acceptable use, tax, cross-border processing and Zimbabwean consumer obligations with qualified advisers. Verify accessibility and performance on real hardware. Chromium viewport tests do not verify native iOS Safari or Android installation, push or field performance.
+
+## Quick Jobs
+
+See [Quick Jobs operations and test steps](docs/quick-jobs.md) before rolling out a new environment.

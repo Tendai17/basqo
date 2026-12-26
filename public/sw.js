@@ -1,4 +1,4 @@
-const version = "basqo-4";
+const version = "basqo-5";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches.open(version).then((c) => c.addAll(["/offline.html", "/192.png"])),
@@ -42,4 +42,18 @@ self.addEventListener("fetch", (e) => {
         return res;
       }),
     );
+});
+self.addEventListener("push", (e) => {
+  const data = e.data?.json();
+  e.waitUntil(
+    self.registration.showNotification("Basqo", {
+      body: "New activity in your inbox",
+      tag: data?.notice,
+      icon: "/192.png",
+    }),
+  );
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(clients.openWindow("/inbox"));
 });

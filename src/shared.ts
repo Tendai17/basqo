@@ -40,6 +40,15 @@ export type Terms = {
   revisions: number;
   exclusions: string;
   packages?: { title: string; cents: number; scope: string }[];
+  suburb?: string;
+  radius?: number;
+  price?: string;
+  urgency?: string;
+  qualification?: string;
+  experience?: number;
+  instructions?: string;
+  photos?: string[];
+  details?: import("./quick").Details;
   proposal?: string;
   eta?: string;
 };
@@ -69,6 +78,11 @@ export type Order = {
   created: string;
 };
 export type Offer = {
+  author?: string;
+  details?: import("./quick").Details;
+  agreed?: string;
+  created: string;
+  version: number;
   id: string;
   post: string;
   provider: string;

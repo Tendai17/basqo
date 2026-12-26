@@ -1,0 +1,125 @@
+import { test, expect, type BrowserContext } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+const origin = "http://localhost:3100";
+async function setup(ctx: BrowserContext, provider: boolean) {
+  const call = async (path: string, data: object) => {
+    const res = await ctx.request.post(origin + "/api/" + path, {
+      data,
+      headers: {
+        Origin: origin,
+        "X-Basqo": "1",
+        "Idempotency-Key": randomUUID(),
+      },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return res.json();
+  };
+  const { code } = await call("auth/join", {
+    name: "Tester",
+    email: randomUUID() + "@example.org",
+    password: randomUUID(),
+  });
+  await call("auth/verify", { code });
+  const common = {
+    display: provider ? "Test photographer" : "Test client",
+    given: "Test",
+    surname: "Example",
+    town: "Harare",
+    languages: "English",
+    type: "Individual",
+    mode: "Both",
+  };
+  if (provider)
+    await call("profile/provider", {
+      ...common,
+      title: "Photographer",
+      skills: "Photo editing,Food photography,Product photography",
+      services: "Restaurant photos",
+      category: "Photography",
+      experience: "3 years",
+      unit: "per job",
+      rate: 45,
+      bio: "Test provider",
+      area: "Avondale",
+      schedule: "Daily",
+    });
+  else await call("profile/client", common);
+}
+test("mobile Quick Jobs · separate authenticated sessions", async ({
+  browser,
+}) => {
+  test.setTimeout(90000);
+  const a = await browser.newContext({
+      viewport: { width: 360, height: 840 },
+      permissions: [],
+    }),
+    b = await browser.newContext({ viewport: { width: 390, height: 880 } });
+  await setup(a, false);
+  await setup(b, true);
+  const client = await a.newPage(),
+    provider = await b.newPage();
+  for (const page of [client, provider]) {
+    page.on("pageerror", (e) => console.log(e.message));
+    page.on("response", async (r) => {
+      if (r.status() >= 400 && r.url().includes("/api/"))
+        console.log(r.url(), await r.text().catch(() => ""));
+    });
+  }
+  await provider.goto(origin + "/work");
+  await provider.getByText("Set availability").click();
+  await provider.getByText("Save availability").click();
+  await expect(
+    provider.getByText("Available now", { exact: true }),
+  ).toBeVisible();
+  await client.goto(origin + "/jobs/new/quick");
+  const title = "Menu " + randomUUID().slice(0, 6);
+  await client.locator("[name=title]").fill(title);
+  await client
+    .locator("[name=scope]")
+    .fill("Photograph my restaurant menu in Avondale");
+  await client.getByText("Use suggestions").click();
+  await client.getByText("Use my location").click();
+  await expect(client.getByText(/Location unavailable/)).toBeVisible();
+  await client.locator("[name=cents]").fill("50");
+  await client.getByText("Review request").click();
+  await client.getByText("Find available professionals").click();
+  await expect(client.locator("h1")).toHaveText("Finding professionals");
+  await provider.getByRole("heading", { name: title }).first().click();
+  await provider.getByText("Considering this job").click();
+  await expect(client.locator(".qcounts>div").nth(2).locator("b")).toHaveText(
+    "1",
+  );
+  await provider.getByText("Make counteroffer").click();
+  await provider.locator("dialog [name=cents]").fill("60");
+  await provider.locator("dialog [name=note]").fill("Transport included.");
+  await provider.locator("dialog [name=eta]").fill("15 min");
+  await provider.getByText("Send offer").click();
+  await expect(client.getByText("Transport included.").first()).toBeVisible();
+  await client.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations === 1)
+        .map((a) => a.finished),
+    ),
+  );
+  await client.screenshot({ fullPage: true, path: "test-results/quick.png" });
+  for (const p of [client, provider])
+    expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(
+      p.viewportSize()!.width,
+    );
+  await client.getByText("Negotiate", { exact: true }).click();
+  await client.locator("dialog [name=cents]").fill("55");
+  await client.getByText("Send counteroffer").click();
+  await expect(provider.locator(".qoffer")).toContainText("55.00");
+  await provider.getByText("Negotiate", { exact: true }).click();
+  await provider.getByText("Accept current terms").click();
+  await client.getByText("Review hire").click();
+  await client.getByText(/Confirm hire ·/).click();
+  await expect(client.getByText("Hire confirmed")).toBeVisible();
+  await provider.getByText("Open agreement").click();
+  await expect(provider.getByText("Hire confirmed")).toBeVisible();
+  expect(provider.url()).toEqual(client.url());
+  await a.close();
+  await b.close();
+});

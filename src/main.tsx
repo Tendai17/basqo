@@ -1,3 +1,12 @@
+import {
+  QuickJob,
+  QuickEditor,
+  Availability,
+  LiveNotices,
+  AlertSettings,
+  Extras,
+} from "./QuickJobs";
+import type { Candidate, Preferences, Point } from "./quick";
 import { Categories, Directory, Icon, SkillPicker } from "./skills";
 import {
   catalogue,
@@ -87,6 +96,16 @@ type Person = {
   available: string;
 };
 type State = {
+  changed: { title: string; id: string; version: number }[];
+  candidates: Candidate[];
+  searches: { post: string; point?: Point; watch: boolean }[];
+  session?: {
+    settings: Preferences;
+    starts: string;
+    ends: string;
+    state: string;
+  };
+  pushKey?: string;
   managed: boolean;
   google: boolean;
   local: boolean;
@@ -131,7 +150,7 @@ type Fields = Record<string, string>;
 const cache = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchInterval: 20000 } },
 });
-async function api(path: string, body?: Data) {
+export async function api(path: string, body?: Data) {
   const res = await fetch(
     "/api/" + path,
     body
@@ -156,6 +175,7 @@ async function api(path: string, body?: Data) {
 const C = createContext<{
   s: State;
   act: (p: string, d?: Data, to?: string) => Promise<boolean>;
+  error: string;
   busy: boolean;
 }>(null!);
 export const useApp = () => useContext(C);
@@ -174,7 +194,7 @@ function A({
     </Link>
   );
 }
-function Action({
+export function Action({
   path,
   data,
   to,
@@ -203,7 +223,7 @@ function Action({
     </button>
   );
 }
-function Field({
+export function Field({
   name,
   label,
   type = "text",
@@ -255,7 +275,7 @@ function Field({
     </label>
   );
 }
-function Form({
+export function Form({
   children,
   label,
   submit,
@@ -309,7 +329,7 @@ export function Page({
 function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
-function Logo() {
+export function Logo() {
   return (
     <Link className="logo" to="/">
       <svg viewBox="0 0 40 42" width="34" height="36" aria-hidden>
@@ -458,7 +478,7 @@ function Welcome() {
 }
 function Cards({ posts }: { posts: Post[] }) {
   const {
-    s: { me },
+    s: { me, candidates },
   } = useApp();
   return posts.length ? (
     <div className="grid">
@@ -467,7 +487,9 @@ function Cards({ posts }: { posts: Post[] }) {
           m =
             me?.provider &&
             p.kind !== "service" &&
-            match(t, me.provider, +new Date(me.available) > Date.now());
+            (p.kind === "quick"
+              ? candidates.find((x) => x.provider === me.id && x.post === p.id)
+              : match(t, me.provider, +new Date(me.available) > Date.now()));
         return (
           <Link
             className="card stack"
@@ -658,8 +680,9 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
     </Page>
   );
 }
-const iso = (s: string) => (s ? new Date(s + ":00+02:00").toISOString() : "");
-const localDate = (s?: string) =>
+export const iso = (s: string) =>
+  s ? new Date(s + ":00+02:00").toISOString() : "";
+export const localDate = (s?: string) =>
   s ? new Date(Date.parse(s) + 7200000).toISOString().slice(0, 16) : "";
 function Editor({ kind, post }: { kind: string; post?: Post }) {
   const { act, s } = useApp(),
@@ -928,7 +951,7 @@ function Fees() {
     </small>
   );
 }
-function Summary({ t }: { t: Terms }) {
+export function Summary({ t }: { t: Terms }) {
   return (
     <div className="stack">
       <div className="between">
@@ -958,6 +981,7 @@ function Summary({ t }: { t: Terms }) {
       </small>
       {t.skills && <small>Skills · {t.skills}</small>}
       {t.exclusions && <small>Excluded · {t.exclusions}</small>}
+      <Extras d={t.details} />
       <Fees />
     </div>
   );
@@ -986,7 +1010,7 @@ function Reviews({ uid }: { uid: string }) {
     </>
   );
 }
-function ReportForm({ subject }: { subject: string }) {
+export function ReportForm({ subject }: { subject: string }) {
   const { act } = useApp();
   return (
     <details>
@@ -1000,7 +1024,7 @@ function ReportForm({ subject }: { subject: string }) {
     </details>
   );
 }
-function Timer({ expires }: { expires: string }) {
+export function Timer({ expires }: { expires: string }) {
   const { s } = useApp();
   const [left, set] = useState(0);
   useEffect(() => {
@@ -1398,6 +1422,19 @@ function Workspace({ o }: { o: State["orders"][number] }) {
       title={o.terms.title}
       sub={o.buyername + " and " + o.providername + " · " + date(o.created)}
     >
+      {o.terms.details && (
+        <div className="actions">
+          {o.status === "agreed" && (
+            <span className="pill qcheck">
+              <Check /> Hire confirmed
+            </span>
+          )}
+          <Link to={"/jobs/" + o.post}>Negotiation history</Link>
+          {buyer && o.status === "cancelled" && (
+            <Link to={"/jobs/" + o.post + "/repost"}>Search again</Link>
+          )}
+        </div>
+      )}
       <div className="split even">
         <div className="stack">
           <section className="card stack">
@@ -1700,6 +1737,61 @@ function Dashboard({ work }: { work: boolean }) {
           <Bookmark /> Saved
         </Link>
       </div>
+      {work && (
+        <>
+          <Availability
+            key={s.session?.ends || s.session?.state}
+            profile={me.provider}
+          />
+          {s.candidates.some(
+            (x) =>
+              x.provider === me.id &&
+              [
+                "notified",
+                "delivered",
+                "viewed",
+                "considering",
+                "offered",
+              ].includes(x.state),
+          ) && (
+            <>
+              <h2>Incoming Quick Jobs</h2>
+              <Cards
+                posts={s.posts.filter(
+                  (p) =>
+                    p.kind === "quick" &&
+                    p.status === "open" &&
+                    s.candidates.some(
+                      (x) =>
+                        x.post === p.id &&
+                        x.provider === me.id &&
+                        [
+                          "notified",
+                          "delivered",
+                          "viewed",
+                          "considering",
+                          "offered",
+                        ].includes(x.state),
+                    ),
+                )}
+              />
+            </>
+          )}
+        </>
+      )}
+      {work &&
+        s.changed.map((p) => (
+          <div className="card stack" key={p.id}>
+            <small>Previously declined · Terms changed</small>
+            <b>{p.title}</b>
+            <Action
+              path="quick"
+              data={{ post: p.id, version: p.version, action: "optIn" }}
+            >
+              Allow matching again
+            </Action>
+          </div>
+        ))}
       {work && <ProviderSkills profile={me.provider} />}
       {work && recommendations.length > 0 && (
         <>
@@ -1709,38 +1801,6 @@ function Dashboard({ work }: { work: boolean }) {
             Browse all jobs <ArrowRight />
           </Link>
         </>
-      )}
-      {work && (
-        <section className="card stack">
-          <h3>Quick job availability</h3>
-          {Date.parse(me.available) > s.now ? (
-            <>
-              <Timer expires={me.available} />
-              <Action path="availability" data={{ minutes: 0 }}>
-                Pause availability
-              </Action>
-            </>
-          ) : (
-            <small>Currently offline · {me.provider?.area}</small>
-          )}
-          <Form
-            label={
-              Date.parse(me.available) > s.now
-                ? "Reset availability"
-                : "Go available"
-            }
-            submit={(v) => act("availability", v)}
-          >
-            <Field
-              label="Minutes from now"
-              name="minutes"
-              type="number"
-              min={5}
-              max={480}
-              val={60}
-            />
-          </Form>
-        </section>
       )}
       {s.notices.length > 0 && (
         <>
@@ -1790,6 +1850,7 @@ function Account() {
       title={(me.preferred_portal && me[me.preferred_portal]?.name) || me.name}
       sub={me.email}
     >
+      <AlertSettings />
       <div className="card stack">
         {!me.verified ? (
           <A to="/verify">Confirm your account</A>
@@ -2146,6 +2207,13 @@ function Screen() {
       );
     if (id !== "new") {
       const p = s.posts.find((v) => v.id === id);
+      if (p?.kind === "quick" && me) {
+        if (!edit) return <QuickJob p={p} />;
+        if (p.owner === me.id)
+          return (
+            <QuickEditor post={edit === "repost" ? { ...p, id: "" } : p} />
+          );
+      }
       if (p && !edit) return <Listing p={p} />;
       if (p && p.owner === me?.id && edit)
         return (
@@ -2174,7 +2242,7 @@ function Screen() {
   if (section === "work" || section === "hire")
     return <Dashboard work={section === "work"} />;
   if (section === "jobs" && id === "new")
-    return <Editor kind={edit === "quick" ? "quick" : "standard"} />;
+    return edit === "quick" ? <QuickEditor /> : <Editor kind="standard" />;
   if (section === "me" && id === "services") return <Editor kind="service" />;
   if (section === "orders") {
     if (!id)
@@ -2281,7 +2349,7 @@ function App() {
   useEffect(() => {
     if (!s?.me) return;
     const events = new EventSource("/api/events");
-    events.onmessage = () => void cache.invalidateQueries();
+    events.onopen = events.onmessage = () => void cache.invalidateQueries();
     return () => events.close();
   }, [s?.me?.id]);
   async function act(path: string, data: Data = {}, to?: string) {
@@ -2289,6 +2357,13 @@ function App() {
     setBusy(true);
     setError("");
     try {
+      if (path === "auth/logout" && "serviceWorker" in navigator) {
+        const device = await navigator.serviceWorker
+          .getRegistration()
+          .then((r) => r?.pushManager?.getSubscription())
+          .catch(() => null);
+        if (device) data.endpoint = device.endpoint;
+      }
       const result = await api(path, data);
       if (result.external && path === "auth/google") {
         window.location.assign(result.external);
@@ -2382,11 +2457,13 @@ function App() {
           </button>
         )}
         {s ? (
-          <C.Provider value={{ s, act, busy }}>
+          <C.Provider value={{ s, act, busy, error }}>
+            {me && <LiveNotices key={me.id} />}
             <Screen key={loc.key} />
           </C.Provider>
         ) : (
           <Empty>
+            <div className="qload" />
             Connecting to Basqo…{" "}
             <button onClick={() => void refetch()}>Retry</button>
           </Empty>

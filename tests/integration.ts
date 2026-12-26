@@ -228,6 +228,181 @@ try {
   );
   await a("offers", { ...bid, post: exp.id, eta: "soon" }, 409);
   console.log("Staff MFA, privilege boundaries and server expiry passed");
+  const tag = "Custom " + crypto.randomUUID();
+  const pool = [a, b, staff, account(), account()];
+  const clients = new Map<string, typeof a>();
+  const settings = { minutes: 60, area: "Gweru", categories: "Design" };
+  for (const [i, who] of pool.entries()) {
+    if (i > 2) {
+      const signup = await who("auth/join", {
+        email: crypto.randomUUID() + "@example.org",
+        password,
+        name: "Test",
+      });
+      await who("auth/verify", { code: signup.code });
+    }
+    await who("profile/provider", {
+      display: "Specialist",
+      given: "Test",
+      surname: "Person",
+      town: "Gweru",
+      languages: "English",
+      type: "Individual",
+      title: "Designer",
+      services: "Visual design",
+      experience: "Experienced",
+      unit: "per job",
+      area: "Gweru",
+      mode: "Both",
+      category: "Design",
+      skills: tag,
+      rate: 25,
+      bio: "Design",
+      schedule: "All day",
+    });
+    await who("availability", settings);
+    clients.set((await who("state")).me.id, who);
+  }
+  const brief = {
+    ...terms,
+    category: "Design",
+    scope: "Logo",
+    area: "Gweru",
+    skills: tag,
+    kind: "quick",
+    expires: later(30),
+    start: later(240),
+  };
+  const quickPost = (await c("jobs", brief)).id;
+  const candidates = async () =>
+    (await c("state")).candidates.filter(
+      (k: { post: string }) => k.post === quickPost,
+    ) as {
+      provider: string;
+      state: string;
+      notified: string;
+      delivered: string;
+    }[];
+  const initial = await candidates();
+  const notified = initial.filter((k) => k.notified);
+  assert.equal(initial.length, 5);
+  assert.equal(notified.length, 3);
+  assert.equal(initial.filter((k) => k.delivered).length, 0);
+  const data = {
+    ...bid,
+    post: quickPost,
+    cents: 45,
+    eta: "15 min",
+    note: "Transport included",
+  };
+  const [one, two, three] = notified.map((k) => clients.get(k.provider)!);
+  const queued = initial.filter((k) => !k.notified);
+  await clients.get(queued[0].provider)!("offers", data, 409);
+  await one("pass", data);
+  await one("offers", data, 409);
+  assert.equal((await candidates()).filter((k) => k.notified).length, 4);
+  const [second, third] = await Promise.all([
+    two("offers", data),
+    three("offers", data),
+  ]);
+  await one("counter", { ...data, id: third.id }, 403);
+  await c("decline", { ...data, id: second.id });
+  assert.equal((await candidates()).filter((k) => k.notified).length, 5);
+  const revised = await c("counter", {
+    ...data,
+    id: third.id,
+    cents: 43,
+    note: "New price",
+    question: "Can you start early?",
+  });
+  assert.equal(revised.details.note, "New price");
+  await c("accept", { ...data, id: third.id }, 409);
+  await c("accept", { ...data, id: revised.id }, 409);
+  await three("agree", { ...data, id: revised.id });
+  await three("counter", { ...data, id: revised.id }, 409);
+  const fourth = clients.get(queued[0].provider)!,
+    fifth = clients.get(queued[1].provider)!;
+  const final = await fourth("offers", data);
+  const expiring = await fifth("offers", data);
+  await db.query(
+    "update basqo.candidates set deadline=now()-interval '1 minute' where post=$1 and provider=$2",
+    [quickPost, expiring.provider],
+  );
+  await db.query(
+    "update basqo.offers set expires=now()-interval '1 minute' where id=$1",
+    [expiring.id],
+  );
+  await c("accept", { ...data, id: expiring.id }, 409);
+  await fifth("availability", settings);
+  for (
+    let i = 0;
+    i < 32 && !(await candidates()).some((k) => k.state === "expired");
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 200));
+  assert.ok((await candidates()).some((k) => k.state === "expired"));
+  const secondSession = account();
+  await secondSession("auth/login", { email: emails[0], password });
+  const winners = await Promise.allSettled(
+    [revised, final].map((o, i) =>
+      (i ? secondSession : c)("accept", { ...data, id: o.id }),
+    ),
+  );
+  assert.equal(winners.filter((x) => x.status === "fulfilled").length, 1);
+  const winning = winners[0].status === "fulfilled" ? revised : final;
+  const result = await c("accept", { ...data, id: winning.id });
+  const state = await c("state");
+  assert.equal(
+    state.posts.find((p: { id: string }) => p.id === quickPost).status,
+    "filled",
+  );
+  assert.equal(
+    (
+      await db.query(
+        "select * from basqo.agreements where order_id=$1 and snapshot->>'cents'=$2",
+        [result.id, String(winning.cents)],
+      )
+    ).rowCount,
+    1,
+  );
+  await one("messages/" + quickPost, undefined, 403);
+  assert.ok((await c("exports/" + result.id)).length > 100);
+  await db.query(
+    "update basqo.availability_sessions set ends=now() where provider=any($1::uuid[])",
+    [[...clients.keys()]],
+  );
+  const empty = await c("jobs", brief);
+  assert.ok(
+    !(await c("state")).candidates.some(
+      (k: { post: string }) => k.post === empty.id,
+    ),
+  );
+  await c("quick", { post: empty.id, version: 1, action: "watch" });
+  await one("availability", settings);
+  assert.ok(
+    (await c("state")).notices.some(
+      (n: { body: string; path: string }) =>
+        n.path === "/jobs/" + empty.id &&
+        n.body === "A professional is available",
+    ),
+  );
+  await one("pass", { ...data, post: empty.id });
+  await c("jobs", {
+    ...brief,
+    id: empty.id,
+    version: 1,
+    price: "Fixed",
+    cents: 48,
+  });
+  const fixed = { ...data, post: empty.id, version: 2 };
+  await one("offers", fixed, 409);
+  await one("quick", { ...fixed, action: "optIn" });
+  await one("offers", fixed, 409);
+  await one("offers", { ...fixed, cents: 48 });
+  await c("status", { id: empty.id, version: 2, status: "draft" });
+  console.log(
+    "Quick waves, rejection, competing offers, privacy, revisions, expiry, hire and no matches passed",
+  );
 } finally {
   await db.end();
 }

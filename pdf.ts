@@ -97,6 +97,12 @@ export async function documentPDF(
       "    Revisions · " +
       t.revisions,
   );
+  if (t.skills) paragraph("Skills · " + t.skills);
+  if (t.suburb) paragraph(t.suburb);
+  if (t.instructions) paragraph(t.instructions);
+  if (t.details)
+    for (const [k, v] of Object.entries(t.details))
+      if (v && k !== "start") paragraph(k + " · " + v);
   if (t.exclusions) paragraph("Excluded · " + t.exclusions);
   if (item.expires) paragraph("Respond by " + date(item.expires));
   paragraph(

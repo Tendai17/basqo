@@ -25,7 +25,7 @@ import { verify } from "otplib";
 
 import sharp from "sharp";
 import { connect, env, local, live, privateStage } from "./connection.ts";
-import { match, transition, type Terms, type Profile } from "./src/shared.ts";
+import { transition, type Terms } from "./src/shared.ts";
 import { documentPDF } from "./pdf.ts";
 const port = Number(env.PORT || 3000),
   origin = env.ORIGIN || env.RENDER_EXTERNAL_URL || "http://localhost:" + port;
@@ -86,26 +86,27 @@ const terms = z.object({
     .max(2)
     .optional(),
 });
-class Failure extends Error {
-  constructor(
-    message: string,
-    public code = 409,
-  ) {
-    super(message);
-  }
-}
-function ensure(
-  ok: unknown,
-  message = "This action is unavailable. Refresh and try again.",
-  code = 409,
-): asserts ok {
-  if (!ok) throw new Failure(message, code);
-}
+import {
+  engine,
+  preferences,
+  point,
+  ensure,
+  Failure,
+  tick,
+} from "./matching.ts";
+import { pushKey, subscription, sendAlerts } from "./alerts.ts";
 app.set("trust proxy", Number(env.TRUST_PROXY || 0));
 app.use(
   helmet({
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     contentSecurityPolicy: {
       directives: {
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "https://tile.openstreetmap.org",
+        ],
         "upgrade-insecure-requests": origin.startsWith("https") ? [] : null,
       },
     },
@@ -162,7 +163,13 @@ app.use(
   rateLimit({ windowMs: 60000, limit: 300 }),
   express.json({ limit: "3mb" }),
 );
-app.use("/api/auth", rateLimit({ windowMs: 60000, limit: 25 }));
+app.use(
+  "/api/auth",
+  rateLimit({
+    windowMs: 60000,
+    limit: local && env.TEST_DB === "1" ? 100 : 25,
+  }),
+);
 const streams = new Map<Response, string>();
 app.get("/api/events", async (r, res) => {
   if (managed) {
@@ -225,6 +232,7 @@ app.use("/api", async (r, res) => {
     );
     changes.add(uid);
   };
+  const q = engine(c, changes);
   const path = r.path.slice(1),
     [route, resource] = path.split("/"),
     write = r.method === "POST",
@@ -287,6 +295,13 @@ app.use("/api", async (r, res) => {
           b.all === true,
           uid,
         );
+        if (uid)
+          await rows(
+            "delete from push_devices where uid=$1 and ($2 or endpoint=$3)",
+            uid,
+            b.all === true,
+            typeof b.endpoint === "string" ? b.endpoint : "",
+          );
         cookie(res, "");
         return {};
       }
@@ -361,12 +376,12 @@ app.use("/api", async (r, res) => {
       return login(account.id, !!account.role);
     }
     const publicView = await rows(
-      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where (p.owner=$1 or p.target=$1 or (active and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1)) order by created desc,p.id`,
+      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
       uid,
     );
     if (!write && path === "state") {
       const people = await rows(
-        "select id,name,provider,available from accounts where active and verified and provider is not null",
+        "select id,name,provider,case when not exists(select from availability_sessions where provider=accounts.id and starts>now()) then available end available from accounts where active and verified and provider is not null",
       );
       const reviews = await rows(
         "select subject,rating,body,created from reviews order by created desc",
@@ -398,6 +413,23 @@ app.use("/api", async (r, res) => {
       if (!uid) return base;
       return {
         ...base,
+        pushKey,
+        changed: await rows(
+          "select distinct p.id,p.version,p.terms->>'title' title from posts p join candidates c on c.post=p.id where p.kind='quick' and p.status='open' and p.expires>now() and c.provider=$1 and c.changed and not c.opted_in and c.state='declined' and not exists(select from blocks where (uid=p.owner and target=$1) or (uid=$1 and target=p.owner))",
+          uid,
+        ),
+        session: await one(
+          "select * from availability_sessions where provider=$1",
+          uid,
+        ),
+        candidates: await rows(
+          `select k.* from candidates k join posts p on p.id=k.post and p.version=k.version where p.owner=$1 or (k.provider=$1 and k.notified is not null)`,
+          uid,
+        ),
+        searches: await rows(
+          "select j.* from searches j join posts p on p.id=j.post where p.owner=$1",
+          uid,
+        ),
         orders: await rows(
           "select o.*,coalesce(a.client->>'name',a.name) as buyername,coalesce(p.provider->>'name',p.name) as providername from orders o join accounts a on a.id=o.buyer join accounts p on p.id=o.provider where buyer=$1 or o.provider=$1 order by o.created desc",
           uid,
@@ -460,6 +492,22 @@ app.use("/api", async (r, res) => {
       res.type("image/webp");
       return file.data;
     }
+    if (!write && route === "reference") {
+      const file = await one(
+        "select post,data from references_media where id=$1",
+        id.parse(resource),
+      );
+      ensure(
+        file &&
+          publicView.some(
+            (p) => p.id === file.post && p.terms.photos?.includes(resource),
+          ),
+        "Private reference.",
+        403,
+      );
+      res.type("image/webp");
+      return file.data;
+    }
     if (!write && route === "exports") {
       const doc = await one(
         `select o.*,coalesce(a.client->>'name',a.name) as buyername,coalesce(b.provider->>'name',b.name) as providername from orders o join accounts a on a.id=o.buyer join accounts b on b.id=o.provider where o.id=$1 and $2 in(o.buyer,o.provider)`,
@@ -475,6 +523,12 @@ app.use("/api", async (r, res) => {
         (p) => p.id === resource && [p.owner, p.target].includes(uid),
       );
       ensure(doc || quote || post, "Private document.", 403);
+      if (quote?.details)
+        quote.terms = {
+          ...quote.terms,
+          details: quote.details,
+          start: quote.details.start,
+        };
       const item = doc || quote || post;
       const names = await rows(
         "select coalesce(case when id=$1 then client->>'name' else provider->>'name' end,name) as name from accounts where id=$1 or id=$2",
@@ -562,6 +616,11 @@ app.use("/api", async (r, res) => {
         side,
         uid,
       );
+      if (side === "provider")
+        await rows(
+          "update availability_sessions set state='Offline',ends=null where provider=$1",
+          uid,
+        );
       return {};
     }
     if (path === "close") {
@@ -573,6 +632,7 @@ app.use("/api", async (r, res) => {
         "Resolve open orders first.",
       );
       await rows("update accounts set active=false where id=$1", uid);
+      await rows("delete from push_devices where uid=$1", uid);
       await rows("delete from sessions where uid=$1", uid);
       cookie(res, "");
       return {};
@@ -616,12 +676,18 @@ app.use("/api", async (r, res) => {
           "Permission denied.",
           403,
         );
-        ensure(
-          await one(
-            "update posts set status='closed' where id=$1 and status='open' returning id",
-            id.parse(report.subject),
-          ),
+        const hidden = await one(
+          "update posts set status='closed' where id=$1 and status='open' returning *",
+          id.parse(report.subject),
         );
+        ensure(hidden);
+        if (hidden.kind === "quick") {
+          await rows(
+            "update offers set status='stale' where post=$1 and status='pending'",
+            hidden.id,
+          );
+          await q.close(hidden, "closed");
+        }
       }
       await rows(
         "insert into audit(uid,action,subject,reason) values($1,$2,$3,$4)",
@@ -644,15 +710,56 @@ app.use("/api", async (r, res) => {
         "This connection is unavailable.",
         403,
       );
+    if (path === "push") {
+      if (b.remove)
+        await rows(
+          "delete from push_devices where uid=$1 and endpoint=$2",
+          uid,
+          z.string().parse(b.remove),
+        );
+      else {
+        ensure(pushKey, "Device alerts are not configured.");
+        const sub = subscription.parse(b);
+        await rows(
+          "insert into push_devices values($1,$2,$3) on conflict(endpoint) do update set uid=excluded.uid,subscription=excluded.subscription",
+          uid,
+          sub.endpoint,
+          sub,
+        );
+      }
+      return {};
+    }
     if (path === "availability") {
       ensure(me.provider, "Complete your provider profile first.");
-      const minutes = z
-        .union([z.literal(0), z.coerce.number().int().min(5).max(480)])
-        .parse(b.minutes);
+      const minutes = z.coerce.number().int().min(0).max(1440).parse(b.minutes);
+      const state = z
+        .enum(["Available now", "Busy", "Offline", "Paused", "Available later"])
+        .parse(b.state || (minutes ? "Available now" : "Paused"));
+      const active = state.startsWith("Available");
+      const start =
+        state === "Available later"
+          ? new Date(z.iso.datetime().parse(b.starts))
+          : new Date();
+      ensure(!active || minutes >= 5, "Choose at least five minutes.");
+      ensure(
+        state !== "Available later" || +start > Date.now(),
+        "Choose a future time.",
+      );
+      const end = active ? new Date(+start + minutes * 60000) : null;
+      const settings = preferences.parse({
+        ...b,
+        until: b.until || "24:00",
+        area: b.area || me.provider.area,
+      });
+      await rows("update accounts set available=$1 where id=$2", end, uid);
       await rows(
-        "update accounts set available=case when $1::int>0 then now()+$1*interval '1 minute' end where id=$2",
-        minutes,
+        `insert into availability_sessions values($1,$2,$3,$4,$5)
+        on conflict(provider) do update set state=excluded.state,starts=excluded.starts,ends=excluded.ends,settings=excluded.settings`,
         uid,
+        state,
+        start,
+        end,
+        settings,
       );
       return {};
     }
@@ -706,6 +813,110 @@ app.use("/api", async (r, res) => {
             +expires < Date.now() + 86400000,
           "Choose a future response deadline within 24 hours, before the start.",
         );
+      if (kind === "quick") {
+        const extra = z
+          .object({
+            suburb: optional,
+            radius: z.coerce.number().min(1).max(500).default(25),
+            price: z.enum(["Fixed", "Negotiable"]).default("Negotiable"),
+            urgency: optional,
+            experience: z.coerce.number().int().min(0).max(9999).default(0),
+            qualification: optional,
+            instructions: optional,
+            start: z.iso.datetime(),
+          })
+          .parse(b);
+        Object.assign(t, extra, { skills: t.skills || t.category });
+        const location = t.mode === "Remote" ? undefined : point.parse(b.point);
+        let post;
+        if (b.id) {
+          const p = await lock(b.id);
+          ensure(
+            p.owner === uid &&
+              p.version === b.version &&
+              p.kind === "quick" &&
+              ["open", "paused", "draft", "expired"].includes(p.status),
+          );
+          await rows(
+            "update offers set status='stale' where post=$1 and status='pending'",
+            p.id,
+          );
+          if (
+            t.start !== p.terms.start ||
+            t.cents !== p.terms.cents ||
+            t.area !== p.terms.area ||
+            t.mode !== p.terms.mode ||
+            t.skills !== p.terms.skills ||
+            extra.radius !== p.terms.radius
+          )
+            await rows(
+              "update candidates set changed=true where post=$1 and state='declined' and not opted_in",
+              p.id,
+            );
+          await q.close(p, "closed");
+          post = await one(
+            "update posts set terms=$1,status=$2,expires=$3,version=version+1 where id=$4 returning *",
+            t,
+            status,
+            expires,
+            b.id,
+          );
+        } else
+          post = await one(
+            "insert into posts(owner,kind,terms,status,expires) values($1,'quick',$2,$3,$4) returning *",
+            uid,
+            t,
+            status,
+            expires,
+          );
+        const photos: string[] = [];
+        for (const photo of z
+          .array(z.string().max(1200000))
+          .max(3)
+          .parse(b.photos || [])) {
+          if (z.uuid().safeParse(photo).success) {
+            ensure(
+              await one(
+                "select id from references_media where id=$1 and post=$2",
+                photo,
+                post.id,
+              ),
+            );
+            photos.push(photo);
+            continue;
+          }
+          ensure(local || live, "Uploads are disabled on this site.");
+          const img = sharp(Buffer.from(photo, "base64"), {
+            limitInputPixels: 16000000,
+          });
+          ensure(
+            ["jpeg", "png", "webp"].includes((await img.metadata()).format),
+            "Use JPEG, PNG or WebP.",
+          );
+          const file = await one(
+            "insert into references_media(post,data) values($1,$2) returning id",
+            post.id,
+            await img
+              .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
+              .webp()
+              .toBuffer(),
+          );
+          photos.push(file.id);
+        }
+        if (photos.length)
+          await rows(
+            "update posts set terms=terms||$1::jsonb where id=$2",
+            { photos },
+            post.id,
+          );
+        await rows(
+          "insert into searches(post,point) values($1,$2::jsonb) on conflict(post) do update set point=excluded.point,wave=0,due=now(),watch=false",
+          post.id,
+          location ? JSON.stringify(location) : null,
+        );
+        await q.dispatch(post);
+        return { id: post.id };
+      }
       if (b.id) {
         const p = await lock(b.id);
         ensure(
@@ -754,15 +965,27 @@ app.use("/api", async (r, res) => {
           p.status !== "filled" &&
           p.status !== "closed",
       );
-      const s = z.enum(["paused", "open", "closed", "convert"]).parse(b.status);
+      const s = z
+        .enum(["paused", "open", "closed", "convert", "draft"])
+        .parse(b.status);
       ensure(!p.target || s === "closed");
-      if (s === "convert") ensure(p.kind === "quick");
+      if (s === "convert" || s === "draft") ensure(p.kind === "quick");
       if (s === "open" && p.expires)
         ensure(
           +p.expires > Date.now(),
           "Deadline passed. Convert to standard.",
         );
-      await invalidate(p.id);
+      if (p.kind !== "quick") await invalidate(p.id);
+      else
+        await rows(
+          "update offers set status='stale' where post=$1 and status='pending'",
+          p.id,
+        );
+      if (p.kind === "quick") {
+        await q.close(p, "closed");
+        if (s === "convert")
+          await rows("update posts set terms=terms-'photos' where id=$1", p.id);
+      }
       await rows(
         "update posts set status=$1,version=version+1,kind=case when $2 then 'standard' else kind end, expires=case when $2 then null else expires end where id=$3",
         s === "convert" ? "open" : s,
@@ -819,18 +1042,12 @@ app.use("/api", async (r, res) => {
       await notify(b.target, "You were invited to propose", "/jobs/" + p.id);
       return {};
     }
-    const schedule = async (provider: string, t: Terms, quick: boolean) => {
+    const schedule = async (provider: string, t: Terms) => {
       const a = await one(
         "select provider,available>clock_timestamp() available from accounts where id=$1 and active and verified for update",
         provider,
       );
       ensure(a?.provider, "Provider unavailable.");
-      if (quick)
-        ensure(
-          match(t, a.provider as Profile, a.available).eligible &&
-            Date.parse(t.start) > Date.now(),
-          "Check availability, skills, area and start time.",
-        );
       if (t.start && Number.isFinite(Date.parse(t.start))) {
         const start = Date.parse(t.start);
         for (const { terms: x } of await rows(
@@ -848,6 +1065,170 @@ app.use("/api", async (r, res) => {
         }
       }
     };
+    async function propose(
+      p: {
+        id: string;
+        terms: Terms;
+        expires: Date;
+        version: number;
+        owner: string;
+      },
+      provider: string,
+      other: string,
+    ) {
+      const price = amount.parse(b.cents);
+      ensure(
+        p.terms.price !== "Fixed" || p.terms.cents === price,
+        "This price is fixed.",
+      );
+      const details = z
+        .object({
+          conditions: optional,
+          costs: optional,
+          equipment: optional,
+          note: optional,
+          question: optional,
+          start: z.iso.datetime(),
+        })
+        .parse({ ...b, start: b.start || p.terms.start });
+      ensure(
+        Date.parse(details.start) >= +p.expires,
+        "Start must be after the response deadline.",
+      );
+      ensure(
+        (await q.rank({ ...p, status: "open" }, provider, details.start))
+          .length,
+        "Check skills, availability and working hours.",
+      );
+      const offer = await one(
+        `insert into offers(post,version,provider,author,cents,scope,delivery,eta,details,status,expires)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',least($10::timestamptz,now()+$11*interval '1 minute')) returning *`,
+        p.id,
+        p.version,
+        provider,
+        uid,
+        price,
+        long.parse(b.scope),
+        text.parse(b.delivery),
+        optional.parse(b.eta),
+        details,
+        p.expires,
+        z.coerce
+          .number()
+          .int()
+          .min(1)
+          .max(1440)
+          .parse(b.valid || 1440),
+      );
+      await rows(
+        "update candidates set state='offered',considering=null,deadline=$4,delivered=coalesce(delivered,now()),viewed=coalesce(viewed,now()) where post=$1 and version=$2 and provider=$3",
+        p.id,
+        p.version,
+        provider,
+        offer.expires,
+      );
+      await q.notify(
+        other,
+        path === "counter" ? "New counteroffer" : "A new offer has arrived",
+        p.id,
+      );
+      return offer;
+    }
+    if (path === "quick") {
+      const p = await lock(b.post);
+      ensure(
+        p.kind === "quick" &&
+          p.version === b.version &&
+          p.status === "open" &&
+          +p.expires > Date.now(),
+        "This search has changed or ended.",
+      );
+      if (b.action === "optIn") {
+        ensure(
+          await one(
+            "update candidates set opted_in=true where post=$1 and provider=$2 and changed and not opted_in and state='declined' returning post",
+            p.id,
+            uid,
+          ),
+        );
+        await q.dispatch(p);
+        return {};
+      }
+      if (b.action === "watch") {
+        ensure(uid === p.owner);
+        await rows("update searches set watch=true where post=$1", p.id);
+        return {};
+      }
+      const a = await one(
+        "select * from candidates where post=$1 and version=$2 and provider=$3 and notified is not null and deadline>now() and state in ('notified','delivered','viewed','considering')",
+        p.id,
+        p.version,
+        uid,
+      );
+      ensure(a, "Request is no longer available.");
+      const action = z
+        .enum(["delivered", "viewed", "considering"])
+        .parse(b.action);
+      if (
+        (action === "delivered" && a.delivered) ||
+        (action === "viewed" && a.viewed) ||
+        (action === "considering" && a.considering)
+      )
+        return {};
+      await rows(
+        `update candidates set state=$4,delivered=coalesce(delivered,now()),viewed=case when $4='delivered' then viewed else coalesce(viewed,now()) end,
+        considering=case when $4='considering' then least(deadline,now()+interval '2 minutes') end where post=$1 and version=$2 and provider=$3`,
+        p.id,
+        p.version,
+        uid,
+        action,
+      );
+      if (action === "considering")
+        await q.notify(p.owner, "A provider is considering your job", p.id);
+      changes.add(p.owner);
+      return {};
+    }
+    if (path === "counter" || path === "agree") {
+      const p = await lock(b.post);
+      ensure(
+        p.kind === "quick" &&
+          p.version === b.version &&
+          p.status === "open" &&
+          +p.expires > Date.now(),
+      );
+      const last = await one(
+        "select * from offers where id=$1 and post=$2 and status='pending' and expires>clock_timestamp() and version=$3 for update",
+        id.parse(b.id),
+        p.id,
+        p.version,
+      );
+      ensure(
+        last && !last.agreed,
+        "The offer changed. Review the latest terms.",
+      );
+      ensure(
+        [p.owner, last.provider].includes(uid) &&
+          uid !== (last.author || last.provider),
+        "Wait for the other participant.",
+        403,
+      );
+      await blocked(p.owner, last.provider);
+      const other = uid === p.owner ? last.provider : p.owner;
+      if (path === "agree") {
+        ensure(
+          (await q.rank(p, last.provider, last.details?.start)).length,
+          "Provider unavailable.",
+        );
+        await rows(
+          "update offers set agreed=clock_timestamp() where id=$1",
+          last.id,
+        );
+        await q.notify(other, "Terms accepted · awaiting final hire", p.id);
+        return {};
+      }
+      await rows("update offers set status='stale' where id=$1", last.id);
+      return propose(p, last.provider, other);
+    }
     if (["offers", "accept", "withdraw", "decline", "pass"].includes(path)) {
       const p = await lock(b.post);
       if (path === "accept" || (path === "offers" && p.kind === "request")) {
@@ -868,6 +1249,58 @@ app.use("/api", async (r, res) => {
       );
       const buyer = uid === p.owner;
       ensure(!p.target || buyer || uid === p.target, "Private request.", 403);
+      if (p.kind === "quick" && path !== "accept") {
+        let provider = uid;
+        if (path === "decline" || path === "withdraw") {
+          const last = await one(
+            "select * from offers where id=$1 and post=$2 and status='pending' and expires>clock_timestamp()",
+            id.parse(b.id),
+            p.id,
+          );
+          ensure(last && !last.agreed, "The offer is no longer open.");
+          provider = last.provider;
+          ensure(
+            [provider, p.owner].includes(uid) &&
+              ((last.author || provider) === uid) === (path === "withdraw"),
+            "This offer belongs to another participant.",
+            403,
+          );
+          await rows(
+            "update offers set status=$1 where id=$2",
+            path === "withdraw" ? "withdrawn" : "declined",
+            last.id,
+          );
+        } else {
+          ensure(!buyer && me.provider, "Use a provider account.", 403);
+          const a = await one(
+            "select state from candidates where provider=$1 and post=$2 and version=$3 and notified is not null and deadline>now()",
+            uid,
+            p.id,
+            p.version,
+          );
+          ensure(
+            a &&
+              ["notified", "delivered", "viewed", "considering"].includes(
+                a.state,
+              ),
+            "No active invitation.",
+          );
+          if (path === "offers") return propose(p, uid, p.owner);
+        }
+        await rows(
+          "update candidates set state='declined',considering=null where post=$1 and version=$2 and provider=$3",
+          p.id,
+          p.version,
+          provider,
+        );
+        await q.notify(
+          buyer ? provider : p.owner,
+          path === "withdraw" ? "Offer withdrawn" : "Request declined",
+          p.id,
+        );
+        await q.dispatch(p, true);
+        return {};
+      }
       if (path === "withdraw" || path === "decline") {
         ensure(buyer === (path === "decline"));
         ensure(
@@ -896,7 +1329,7 @@ app.use("/api", async (r, res) => {
       } else {
         ensure(!buyer && me.provider, "Use a separate provider account.", 403);
         await blocked(uid, p.owner);
-        await schedule(uid, p.terms, p.kind === "quick");
+        await schedule(uid, p.terms);
         await rows(
           "update offers set status='withdrawn' where post=$1 and provider=$2 and status='pending'",
           p.id,
@@ -918,7 +1351,7 @@ app.use("/api", async (r, res) => {
               scope: long.parse(b.scope),
               delivery: text.parse(b.delivery),
             };
-        const eta = p.kind === "quick" ? text.parse(b.eta) : "";
+        const eta = "";
         offer = await one(
           "insert into offers(post,provider,version,status,cents,scope,delivery,eta,expires) values($1,$2,$3,'pending',$4,$5,$6,$7,coalesce($8,now()+interval '7 days')) returning *",
           p.id,
@@ -942,7 +1375,31 @@ app.use("/api", async (r, res) => {
           p.owner,
         ),
       );
-      await schedule(offer.provider, p.terms, p.kind === "quick");
+      if (p.kind === "quick") {
+        ensure(
+          offer.author !== uid || offer.agreed,
+          "The provider must accept your counteroffer.",
+        );
+        ensure(
+          await one(
+            "select id from accounts where id=$1 and active and verified for update",
+            offer.provider,
+          ),
+        );
+        ensure(
+          (await q.rank(p, offer.provider, offer.details?.start)).length,
+          "This provider is no longer available.",
+        );
+        ensure(
+          await one(
+            "select from candidates where post=$1 and version=$2 and provider=$3 and state='offered' and deadline>clock_timestamp()",
+            p.id,
+            p.version,
+            offer.provider,
+          ),
+          "Offer expired.",
+        );
+      } else await schedule(offer.provider, p.terms);
       ensure(
         await one(
           "update offers set status='accepted' where id=$1 and expires>clock_timestamp() returning id",
@@ -953,10 +1410,19 @@ app.use("/api", async (r, res) => {
         "update offers set status='declined' where post=$1 and status='pending' returning provider",
         p.id,
       ))
-        await notify(lost.provider, "Job filled", "/work");
-      await rows("update posts set status='filled' where id=$1", p.id);
+        if (p.kind !== "quick")
+          await notify(lost.provider, "Job filled", "/work");
+      ensure(
+        await one(
+          "update posts set status='filled' where id=$1 and status='open' and (expires is null or expires>clock_timestamp()) returning id",
+          p.id,
+        ),
+        "Job expired.",
+      );
       const snapshot = {
         ...p.terms,
+        start: offer.details?.start || p.terms.start,
+        details: offer.details,
         proposal: offer.scope,
         cents: offer.cents,
         delivery: offer.delivery,
@@ -970,6 +1436,18 @@ app.use("/api", async (r, res) => {
         offer.provider,
         snapshot,
       );
+      if (p.kind === "quick") {
+        await rows(
+          `insert into agreements values($1,$2,case when $3 then $4::timestamptz else coalesce($5::timestamptz,clock_timestamp()) end,case when $3 then $5::timestamptz else $4::timestamptz end,$6)`,
+          order.id,
+          offer.id,
+          offer.author === uid,
+          offer.created,
+          offer.agreed,
+          snapshot,
+        );
+        await q.close(p, "closed", offer.provider);
+      }
       for (const u of [p.owner, offer.provider])
         await notify(u, "Agreement ready", "/orders/" + order.id);
       return order;
@@ -1097,7 +1575,11 @@ app.use("/api", async (r, res) => {
             : next,
         );
       }
-      await notify(other, "Order updated", "/orders/" + o.id);
+      await notify(
+        other,
+        action === "approve" ? "Job completed" : "Order updated",
+        "/orders/" + o.id,
+      );
       return {};
     }
     throw new Failure("Not found", 404);
@@ -1163,6 +1645,20 @@ app.use("/api", async (r, res) => {
     }
     await c.query("commit");
     changes.forEach(signal);
+    if (
+      write &&
+      [
+        "availability",
+        "block",
+        "orders",
+        "profile",
+        "status",
+        "accept",
+        "staff",
+        "close",
+      ].includes(route)
+    )
+      await worker().catch(() => console.error("Dispatch refresh failed"));
     res.send(result);
   } catch (e) {
     await c.query("rollback");
@@ -1212,17 +1708,22 @@ const errors: express.ErrorRequestHandler = (e, _r, res, _next) => {
     });
 };
 app.use(errors);
+let working = false;
 async function worker() {
-  const expired = await pool.query(
-    "update posts set status='expired' where status='open' and expires<=now() returning owner",
-  );
-  expired.rows.forEach((x) => signal(x.owner));
-  await pool.query(
-    "update offers set status='expired' where status='pending' and expires<=now()",
-  );
+  if (working) return;
+  working = true;
+  try {
+    await tick(pool, signal);
+    await pool.query(
+      "update offers set status='expired' where status='pending' and expires<=now()",
+    );
+  } finally {
+    working = false;
+  }
 }
 try {
   await pool.query("select id,onboarding from accounts limit 1");
+  await pool.query("select post from searches limit 1");
   if (live) {
     const role = await pool.query(
       "select current_user as login,current_schema as namespace",
@@ -1247,6 +1748,14 @@ try {
   console.error(category, code?.match(/^[A-Z0-9_]+$/)?.[0] || "");
   process.exit(1);
 }
+if (pushKey)
+  setInterval(
+    () =>
+      void sendAlerts(pool).catch(() =>
+        console.error("Background alerts unavailable"),
+      ),
+    10000,
+  );
 pool.on("error", () => console.error("PostgreSQL connection interrupted"));
 setInterval(
   () => worker().catch(() => console.error("Background task failed")),
