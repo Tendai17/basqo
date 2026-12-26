@@ -1,0 +1,822 @@
+import { useEffect, useState, type ReactNode, type FormEvent } from "react";
+import {
+  ArrowRight,
+  ArrowLeft,
+  BriefcaseBusiness,
+  Building2,
+  Check,
+  ChevronRight,
+  LockKeyhole,
+  Search,
+  UserRound,
+  Mail,
+  Eye,
+  EyeOff,
+} from "lucide-react";
+import { Link, Navigate, useLocation } from "react-router-dom";
+import {
+  categories,
+  allowedReturn,
+  homeFor,
+  type Side,
+  type Profile,
+} from "./shared";
+import { useApp, Page } from "./main";
+const label = (side: Side) => (side === "client" ? "Client" : "Provider");
+const copy = (side: Side) =>
+  side === "client"
+    ? "Hire someone, post a job or compare offers."
+    : "Find work, list a service or respond to jobs.";
+const title = (side: Side) =>
+  side === "client" ? "I need a service" : "I offer services";
+export function route(side: Side, path: string, next?: string) {
+  const dest = allowedReturn(side, next);
+  return (
+    "/" + path + "/" + side + (dest ? "?next=" + encodeURIComponent(dest) : "")
+  );
+}
+function useNext(side: Side) {
+  return allowedReturn(
+    side,
+    new URLSearchParams(useLocation().search).get("next"),
+  );
+}
+function RoleIcon({ side }: { side: Side }) {
+  return (
+    <span className={"bubble " + (side === "provider" ? "tone1" : "")}>
+      {side === "client" ? <Search /> : <BriefcaseBusiness />}
+    </span>
+  );
+}
+export function Choices({
+  mode = "join",
+  home = false,
+}: {
+  mode?: string;
+  home?: boolean;
+}) {
+  const { s } = useApp();
+  const next = new URLSearchParams(useLocation().search).get("next") || "";
+  const options = (
+    <div className={"choices " + (home ? "inlineChoices" : "")}>
+      {(["client", "provider"] as const).map((side) => (
+        <Link
+          key={side}
+          className="card row choice"
+          to={s.me ? route(side, "enter", next) : route(side, mode, next)}
+        >
+          <RoleIcon side={side} />
+          <div className="grow">
+            <h3>{title(side)}</h3>
+            <small>{copy(side)}</small>
+          </div>
+          <ChevronRight />
+        </Link>
+      ))}
+    </div>
+  );
+  if (home) return options;
+  const joining = mode === "join";
+  return (
+    <Page
+      title={
+        s.me
+          ? "Choose your portal"
+          : joining
+            ? "Join Basqo"
+            : "Sign in to Basqo"
+      }
+      sub="Choose where to start. You can use both portals with one account."
+    >
+      {options}
+      {!s.me && (
+        <p className="formFoot">
+          {joining ? "Already a member?" : "New to Basqo?"}{" "}
+          <Link to={(joining ? "/login" : "/join") + location.search}>
+            {joining ? "Sign in" : "Join free"}
+          </Link>
+        </p>
+      )}
+    </Page>
+  );
+}
+export function Enter({ side }: { side: Side }) {
+  const { s } = useApp(),
+    next = useNext(side);
+  if (!s.me) return <Navigate replace to={route(side, "login", next)} />;
+  if (!s.me.verified)
+    return <Navigate replace to={route(side, "verify", next)} />;
+  return (
+    <Navigate
+      replace
+      to={s.me[side] ? next || homeFor(side) : route(side, "join", next)}
+    />
+  );
+}
+export function Callback() {
+  const { act } = useApp();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const code = new URLSearchParams(location.search).get("code");
+    history.replaceState(history.state, "", "/auth/callback");
+    if (!code) {
+      setFailed(true);
+      return;
+    }
+    void act("auth/callback", { code }).then((ok) => {
+      if (!ok) setFailed(true);
+    });
+  }, []);
+  return (
+    <Page title={failed ? "Sign-in wasn’t completed" : "Signing you in…"}>
+      {failed && <Link to="/login">Choose a portal and try again</Link>}
+    </Page>
+  );
+}
+export function Auth({ mode, side }: { mode: string; side: Side }) {
+  const { s, act, busy } = useApp();
+  const [reset, setReset] = useState(false),
+    [show, toggle] = useState(false),
+    [wait, setWait] = useState(0),
+    [sent, setSent] = useState(false);
+  const join = mode === "join",
+    login = mode === "login",
+    verify = mode === "verify",
+    recover = mode === "recover",
+    basic = login || join,
+    next = useNext(side);
+  const preview = s.local || s.privateStage;
+  useEffect(() => {
+    document.title =
+      label(side) +
+      " · " +
+      (login
+        ? "Sign in"
+        : join
+          ? "Join"
+          : verify
+            ? "Confirm account"
+            : "Recovery") +
+      " · Basqo";
+  }, [side, login, join, verify]);
+  const heading = verify
+    ? preview
+      ? "Confirm your preview account"
+      : "Verify your email"
+    : recover
+      ? "Reset your password"
+      : join
+        ? "Join as a " + label(side).toLowerCase()
+        : label(side) + " sign in";
+  useEffect(() => {
+    if (wait > 0) {
+      const id = setTimeout(() => setWait(wait - 1), 1000);
+      return () => clearTimeout(id);
+    }
+  }, [wait]);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    const data = { ...fields, side, next };
+    if (recover && !reset) {
+      if (await act("auth/recover", data)) setReset(true);
+      return;
+    }
+    const dest = join ? "verify" : recover ? "login" : "enter";
+    await act(
+      "auth/" + (reset ? "reset" : mode),
+      data,
+      route(side, dest, next),
+    );
+  }
+  return (
+    <div className="entry">
+      <aside className={"sidePanel " + side}>
+        <RoleIcon side={side} />
+        <div>
+          <span className="over">{label(side)} portal</span>
+          <h2>{title(side)}</h2>
+          <p>{copy(side)}</p>
+        </div>
+        {basic && (
+          <Link
+            to={"/" + mode + (next ? "?next=" + encodeURIComponent(next) : "")}
+          >
+            <ArrowLeft /> Change side
+          </Link>
+        )}
+      </aside>
+      <section className="card stack loginPanel">
+        <h1>{heading}</h1>
+        {basic && (
+          <>
+            <button
+              className="btn outline"
+              disabled={!s.google || busy}
+              onClick={() => void act("auth/google", { side, next })}
+            >
+              <span className="googleMark">G</span> Continue with Google
+            </button>
+            {!s.google && (
+              <small>Google sign-in is unavailable in this environment.</small>
+            )}
+            <div className="divider">Continue with email</div>
+          </>
+        )}
+        {preview && basic && (
+          <small className="note">
+            Private preview ·{" "}
+            {s.privateStage
+              ? "Use an address ending in @example.org."
+              : "Use a fictional email."}{" "}
+            Choose a unique password. No mail is sent.
+          </small>
+        )}
+        {verify && (
+          <p>
+            {preview
+              ? "The code below is for the private preview only. It does not verify a real email address."
+              : "If you’re eligible to join, check your inbox for a one-time code."}
+          </p>
+        )}
+        {reset && (
+          <p>
+            If this address has an account, enter the recovery code sent to it.
+          </p>
+        )}
+        <form className="stack" onSubmit={submit}>
+          {!verify && (
+            <label>
+              Email address
+              <input
+                type="email"
+                autoComplete="email"
+                name="email"
+                required
+                placeholder={
+                  s.privateStage ? "name@example.org" : "you@example.com"
+                }
+                readOnly={reset}
+              />
+            </label>
+          )}
+          {(verify || reset) && (
+            <label>
+              One-time code
+              <input
+                key={sessionStorage.testCode}
+                name="code"
+                autoComplete="one-time-code"
+                required
+                defaultValue={preview && verify ? sessionStorage.testCode : ""}
+              />
+            </label>
+          )}
+          {(basic || reset) && (
+            <label>
+              {reset ? "New password" : "Password"}
+              <span className="passwordField">
+                <input
+                  name="password"
+                  type={show ? "text" : "password"}
+                  required
+                  autoComplete={login ? "current-password" : "new-password"}
+                  minLength={10}
+                  maxLength={128}
+                  placeholder="At least 10 characters"
+                />
+                <button
+                  type="button"
+                  aria-label={show ? "Hide password" : "Show password"}
+                  onClick={() => toggle(!show)}
+                >
+                  {show ? <EyeOff /> : <Eye />}
+                </button>
+              </span>
+            </label>
+          )}
+          {login && (
+            <details>
+              <summary>Staff sign-in</summary>
+              <label>
+                Authenticator code
+                <input name="otp" inputMode="numeric" />
+              </label>
+            </details>
+          )}
+          {login && !preview && (
+            <Link to={route(side, "recover", next)}>Forgot password?</Link>
+          )}
+          <button className="btn" disabled={busy}>
+            {verify
+              ? "Verify"
+              : join
+                ? "Create account"
+                : recover
+                  ? reset
+                    ? "Update password"
+                    : "Send recovery code"
+                  : "Sign in"}
+            <ArrowRight />
+          </button>
+        </form>
+        {verify && (
+          <>
+            <button
+              disabled={busy || !!wait}
+              onClick={async () => {
+                if (await act("auth/resend", { side })) {
+                  setWait(60);
+                  setSent(true);
+                }
+              }}
+            >
+              {wait ? "Resend in " + wait + "s" : "Resend code"}
+            </button>
+            {sent && (
+              <small role="status">
+                Code requested. Use the most recent one.
+              </small>
+            )}
+          </>
+        )}
+        {basic ? (
+          <p className="formFoot">
+            {join ? "Already a member?" : "New to Basqo?"}{" "}
+            <Link to={route(side, join ? "login" : "join", next)}>
+              {join ? "Sign in" : "Join free"}
+            </Link>
+          </p>
+        ) : s.me && !s.me.verified ? (
+          <button
+            type="button"
+            onClick={() =>
+              void act("auth/logout", {}, route(side, "login", next))
+            }
+          >
+            Use another account
+          </button>
+        ) : (
+          <Link to={route(side, "login", next)}>Back to sign in</Link>
+        )}
+      </section>
+    </div>
+  );
+}
+
+type Values = Record<string, string>;
+export type DraftData = {
+  clientDraft?: { step: number; values: Values };
+  providerDraft?: { step: number; values: Values };
+  clientPrivate?: Values;
+  providerPrivate?: Values;
+};
+export function Setup({ side }: { side: Side }) {
+  const { s, act, busy } = useApp(),
+    me = s.me!,
+    next = useNext(side);
+  const provider = side === "provider",
+    existing = me[side],
+    mine = me.onboarding || {};
+  const saved = provider ? mine.providerDraft : mine.clientDraft,
+    details = provider ? mine.providerPrivate : mine.clientPrivate;
+  const initial: Values = {
+    display: me.name === "Basqo member" ? "" : me.name,
+    languages: "English",
+    mode: "Both",
+    unit: "per project",
+    category: categories[0],
+    ...Object.fromEntries(
+      Object.entries(existing || {}).map(([k, v]) => [k, String(v)]),
+    ),
+    ...details,
+  };
+  if (existing && !details) {
+    initial.town = existing.area;
+    initial.type = initial.type === "Business" ? "Firm" : "Individual";
+  }
+  if (provider && existing)
+    initial.rate = String((existing as Profile).rate / 100);
+  const [v, update] = useState<Values>(saved?.values || initial),
+    [step, set] = useState(saved?.step || 0);
+  const firm = v.type === "Firm",
+    steps = [
+      "Profile type",
+      "Your details",
+      ...(firm ? ["Your firm"] : []),
+      provider ? "Services" : "Hiring needs",
+      "Preview",
+    ],
+    stage = steps[step],
+    last = step === steps.length - 1;
+  useEffect(() => {
+    document.title = label(side) + " · " + stage + " · Basqo";
+  }, [stage, side]);
+  const change = (k: string, val: string) =>
+    update((p) => ({ ...p, [k]: val }));
+  const field = (
+    k: string,
+    name: string,
+    type = "text",
+    optional = false,
+    placeholder = "",
+    options?: string[],
+  ) => {
+    const props = {
+      name: k,
+      value: v[k] || "",
+      required: !optional,
+      placeholder,
+      onChange: (e: { target: { value: string } }) => change(k, e.target.value),
+    };
+    return (
+      <label>
+        {name}
+        {optional ? " (optional)" : ""}
+        {options ? (
+          <select {...props}>
+            {options.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        ) : type === "area" ? (
+          <textarea {...props} maxLength={1000} />
+        ) : (
+          <input
+            {...props}
+            type={type}
+            maxLength={120}
+            pattern={
+              type === "tel"
+                ? "(?:0|[+]?263)(?:[ ]?[0-9]){8,10}"
+                : k === "website"
+                  ? "https://.*"
+                  : undefined
+            }
+            title={
+              type === "tel"
+                ? "Use a Zimbabwean number starting with 0 or +263"
+                : k === "website"
+                  ? "Use an https:// website"
+                  : undefined
+            }
+            min={type === "number" ? "0.01" : undefined}
+            max={type === "number" ? 1000000 : undefined}
+            step={type === "number" ? "0.01" : undefined}
+            list={k === "industry" ? "industries" : undefined}
+          />
+        )}
+      </label>
+    );
+  };
+  const save = (toStep: number, exit = false) =>
+    act(
+      "profile/" + side + "/draft",
+      { values: v, step: toStep },
+      exit ? "/account" : undefined,
+    );
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (last) {
+      await act("profile/" + side, v, next || homeFor(side));
+      return;
+    }
+    if (await save(step + 1)) {
+      set(step + 1);
+      window.scrollTo(0, 0);
+    }
+  }
+  let content: ReactNode;
+  if (step === 0)
+    content = (
+      <>
+        <h2>Are you joining as an individual or a firm?</h2>
+        <div className="grid">
+          {["Individual", "Firm"].map((t) => (
+            <label
+              key={t}
+              className={"kindCard " + (v.type === t ? "chosen" : "")}
+            >
+              <div className="between">
+                {t === "Firm" ? <Building2 /> : <UserRound />}
+                <input
+                  type="radio"
+                  name="type"
+                  required
+                  checked={v.type === t}
+                  value={t}
+                  onChange={() => change("type", t)}
+                />
+              </div>
+              <strong>{t}</strong>
+              <small>
+                {t === "Firm"
+                  ? "I represent a business or team."
+                  : "I’m here on my own behalf."}
+              </small>
+            </label>
+          ))}
+        </div>
+        <small>
+          One personal login can have a different profile on each side.
+        </small>
+      </>
+    );
+  else if (stage === "Your details")
+    content = (
+      <>
+        <h2>{firm ? "Your representative details" : "About you"}</h2>
+        <small>
+          <LockKeyhole /> Your legal name, email, phone and suburb stay private.
+        </small>
+        <div className="note">
+          <Mail /> {me.email}
+        </div>
+        <div className="grid">
+          {field("given", "Given names")}
+          {field("surname", "Surname")}
+        </div>
+        {field(
+          "display",
+          firm ? "Representative display name" : "Public display name",
+        )}
+        {field("town", "Town or city", "text", false, "Harare")}
+        {field("suburb", "Suburb", "text", true)}
+        {field("phone", "Mobile number", "tel", true, "+263 77 123 4567")}
+        {field("languages", "Languages")}
+        {field("intro", "Personal introduction", "area", true)}
+      </>
+    );
+  else if (stage === "Your firm")
+    content = (
+      <>
+        <h2>About your firm</h2>
+        {field("trading", "Trading name")}
+        {field("legal", "Legal name if different", "text", true)}
+        {field(
+          "industry",
+          "Industry",
+          "text",
+          false,
+          "Search or type your industry",
+        )}
+        <datalist id="industries">
+          {[
+            ...categories,
+            "Retail",
+            "Hospitality",
+            "Construction",
+            "Other",
+          ].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </datalist>
+        {field("description", "Company description", "area")}
+        {field("coverage", "Operating areas")}
+        {field("website", "Website", "url", true, "https://")}
+        {field("teamSize", "Team size", "text", true)}
+        <small>
+          <LockKeyhole /> Representative and business contact details stay
+          private.
+        </small>
+        {field("position", "Your job title")}
+        {field("contact", "Business email", "email")}
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={v.authority === "yes"}
+            required
+            onChange={(e) => change("authority", e.target.checked ? "yes" : "")}
+          />{" "}
+          I’m authorized to represent this firm.
+        </label>
+      </>
+    );
+  else if (last)
+    content = (
+      <>
+        <h2>Review your {label(side).toLowerCase()} profile</h2>
+        <div className="reviewBox stack">
+          <div className="row">
+            <span className="bubble">
+              {(firm ? v.trading : v.display)?.slice(0, 2).toUpperCase()}
+            </span>
+            <div>
+              <h3>{firm ? v.trading : v.display}</h3>
+              <small>
+                {v.type} · {label(side)}
+              </small>
+            </div>
+          </div>
+          {provider ? (
+            <>
+              <strong>
+                {v.title} · USD {Number(v.rate).toFixed(2)} {v.unit}
+              </strong>
+              <p>{v.bio}</p>
+              <small>
+                {v.category} · {v.services} · {v.skills}
+              </small>
+              <small>
+                {v.area} · {v.mode} · {v.schedule}
+              </small>
+              <small>
+                {v.languages} · {v.experience}
+              </small>
+              <p>
+                {v.portfolio} {v.qualifications}
+              </p>
+              {firm && (
+                <p>
+                  {v.description} {v.industry} {v.website} {v.teamSize}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <p>
+                Only your {firm ? "trading" : "display"} name appears on your
+                published jobs.
+              </p>
+              <small>
+                Private preferences · {v.town} · {v.mode} ·{" "}
+                {v.needs || "Just browsing"} · {v.preferences}
+              </small>
+            </>
+          )}
+        </div>
+        <small>
+          {provider
+            ? "The service details above will appear in the public provider directory. "
+            : ""}
+          Your personal contact details remain private.
+        </small>
+      </>
+    );
+  else
+    content = provider ? (
+      <>
+        <h2>{firm ? "What can your team offer?" : "What do you offer?"}</h2>
+        {field(
+          "title",
+          "Professional title",
+          "text",
+          false,
+          "Event photographer",
+        )}
+        {field("category", "Main category", "text", false, "", categories)}
+        {field(
+          "services",
+          "Services",
+          "area",
+          false,
+          "Portraits, product shoots, events",
+        )}
+        {field(
+          "skills",
+          "Skills and aliases, separated by commas",
+          "area",
+          false,
+          "Photography, portraits, editing",
+        )}
+        {field("experience", "Experience", "text", false, "3 years")}
+        {field("bio", "Public bio", "area")}
+        <button
+          type="button"
+          className="more"
+          onClick={() =>
+            change(
+              "bio",
+              (v.bio ? v.bio + "\n" : "") +
+                (firm ? "We offer " : "I offer ") +
+                (v.services || "…") +
+                ". " +
+                (firm ? "Our" : "My") +
+                " experience includes " +
+                (v.experience || "…") +
+                ".",
+            )
+          }
+        >
+          Add an editable bio template
+        </button>
+        {field(
+          "area",
+          "Service areas, separated by commas",
+          "text",
+          false,
+          "Harare, Mutare or Remote",
+        )}
+        {field("mode", "How you work", "text", false, "", [
+          "Both",
+          "On-site",
+          "Remote",
+        ])}
+        {field(
+          "schedule",
+          "Usual schedule",
+          "text",
+          false,
+          "Weekdays 9 am – 4 pm CAT",
+        )}
+        <div className="grid">
+          {field("rate", "Starting rate · USD", "number")}
+          {field("unit", "Pricing unit", "text", false, "", [
+            "per project",
+            "per hour",
+            "per day",
+            "per session",
+          ])}
+        </div>
+        {field("portfolio", "Portfolio highlights", "area", true)}
+        {field("qualifications", "Qualifications", "area", true)}
+      </>
+    ) : (
+      <>
+        <h2>What help do you need?</h2>
+        {field(
+          "needs",
+          firm ? "Typical hiring needs" : "Services or skills",
+          "area",
+          true,
+          "Photography, repairs, tutoring…",
+        )}
+        <button
+          type="button"
+          className="more"
+          onClick={() => change("needs", "Just browsing")}
+        >
+          I’m just browsing
+        </button>
+        {field("mode", "Where do you need help?", "text", false, "", [
+          "Both",
+          "On-site",
+          "Remote",
+        ])}
+        {field(
+          "preferences",
+          "Communication and hiring preferences",
+          "area",
+          true,
+        )}
+        <small>These preferences are private. You can change them later.</small>
+      </>
+    );
+  return (
+    <section className="narrow page onboarding">
+      <div className="between">
+        <span className="over">{label(side)} onboarding</span>
+        <button
+          disabled={busy}
+          type="button"
+          onClick={() => void save(step, true)}
+        >
+          Save and exit
+        </button>
+      </div>
+      <div
+        className="steps"
+        aria-label={"Step " + (step + 1) + " of " + steps.length}
+      >
+        {steps.map((t, i) => (
+          <span key={t} className={i <= step ? "done" : ""} />
+        ))}
+      </div>
+      <small>
+        Step {step + 1} of {steps.length} · {stage}
+      </small>
+      <form className="card stack" key={stage} onSubmit={submit}>
+        {content}
+        <div className="between">
+          {step > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                set(step - 1);
+                window.scrollTo(0, 0);
+              }}
+            >
+              <ArrowLeft /> Back
+            </button>
+          ) : (
+            <Link to="/account">Account</Link>
+          )}
+          <button className="btn" disabled={busy || (step === 0 && !v.type)}>
+            {last ? (
+              <>
+                <Check />{" "}
+                {existing
+                  ? "Save changes"
+                  : "Open " + label(side).toLowerCase() + " portal"}
+              </>
+            ) : (
+              <>
+                Continue <ArrowRight />
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

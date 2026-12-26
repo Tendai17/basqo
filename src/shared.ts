@@ -17,6 +17,12 @@ export const categories = [
   "Business support",
 ];
 export type Profile = {
+  type?: string;
+  title?: string;
+  services?: string;
+  unit?: string;
+  description?: string;
+  qualifications?: string;
   name: string;
   area: string;
   mode: string;
@@ -136,4 +142,22 @@ export function transition(
     if (action === "revise" && left > 0) return "revision requested";
   }
   return null;
+}
+
+export type Side = "client" | "provider";
+export function sideOf(value: unknown): Side | undefined {
+  return value === "client" || value === "provider" ? value : undefined;
+}
+export function homeFor(side: Side) {
+  return side === "client" ? "/hire" : "/work";
+}
+// Navigation only. Authorization is always rechecked on the server.
+export function allowedReturn(side: Side, value: unknown) {
+  if (typeof value !== "string") return "";
+  const common = /^\/(?:inbox|saved|account|orders(?:\/[a-f0-9-]{36})?)$/;
+  const specific =
+    side === "client"
+      ? /^\/(?:jobs\/new(?:\/(?:standard|quick))?|services\/[a-f0-9-]{36}|people|documents)$/
+      : /^\/(?:me\/services\/new|jobs\/[a-f0-9-]{36}|jobs)$/;
+  return common.test(value) || specific.test(value) ? value : "";
 }

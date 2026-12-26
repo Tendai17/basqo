@@ -783,3 +783,216 @@ details {
     object-position: center 13%;
   }
 }
+.choices {
+  display: grid;
+  gap: 14px;
+}
+.inlineChoices {
+  grid-template-columns: 1fr 1fr;
+  margin-top: 20px;
+}
+.choice {
+  transition:
+    box-shadow 0.2s,
+    transform 0.2s;
+}
+.choice:hover {
+  border-color: var(--vio);
+}
+.choice h3 {
+  font-family: "Manrope Variable", sans-serif;
+  font-weight: 800;
+}
+.entry {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr;
+  max-width: 920px;
+  margin: 24px auto;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+}
+.sidePanel,
+.loginPanel {
+  padding: clamp(26px, 4vw, 50px);
+}
+.sidePanel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 36px;
+  background: var(--soft);
+}
+.sidePanel.provider {
+  background: #fff0e5;
+}
+.sidePanel h2 {
+  font-size: clamp(31px, 3.25vw, 50px);
+  margin: 12px 0;
+}
+.sidePanel .bubble {
+  background: white;
+  height: 62px;
+  width: 62px;
+}
+.sidePanel .bubble svg {
+  width: 28px;
+  height: 28px;
+}
+.sidePanel a,
+.formFoot,
+.loginPanel small {
+  font-size: 14px;
+}
+.loginPanel {
+  border: none;
+}
+.loginPanel h1 {
+  font-size: 32px;
+}
+.loginPanel button:disabled {
+  opacity: 1;
+  background: #f7f7f9;
+  color: var(--sub);
+}
+.googleMark {
+  color: #365cb6;
+  font: 800 19px Arial;
+}
+.formFoot {
+  text-align: center;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.divider:before,
+.divider:after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.passwordField {
+  position: relative;
+}
+.passwordField input {
+  padding-right: 46px;
+}
+.passwordField button {
+  position: absolute;
+  right: 2px;
+  top: 1px;
+  width: 44px;
+  height: 44px;
+  color: var(--sub);
+}
+.note,
+.reviewBox {
+  background: #f7f6fc;
+  padding: 13px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.onboarding {
+  gap: 12px;
+}
+.onboarding h2 {
+  margin: 0;
+  font-size: 25px;
+}
+.steps {
+  display: flex;
+  gap: 6px;
+}
+.steps span {
+  height: 6px;
+  background: var(--line);
+  flex: 1;
+  border-radius: 5px;
+}
+.steps .done {
+  background: var(--vio);
+}
+.kindCard {
+  border: 1px solid #d1cfdc;
+  border-radius: 16px;
+  padding: 20px;
+  cursor: pointer;
+}
+.kindCard svg {
+  width: 25px;
+  height: 25px;
+  color: var(--vio);
+}
+.kindCard input {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--vio);
+}
+.kindCard.chosen {
+  border-color: var(--vio);
+  background: var(--soft);
+}
+.kindCard strong {
+  font-size: 18px;
+}
+.portalLinks {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.portalLinks svg {
+  margin-right: 4px;
+}
+@media (max-width: 1040px) {
+  .portalShortcut {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .entry,
+  .inlineChoices {
+    grid-template-columns: 1fr;
+  }
+  .entry {
+    margin: 8px auto;
+  }
+  .sidePanel {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 20px;
+  }
+  .sidePanel .bubble,
+  .sidePanel p {
+    display: none;
+  }
+  .sidePanel h2 {
+    font-size: 19px;
+    margin: 4px 0;
+  }
+  .loginPanel {
+    padding: 22px 18px;
+  }
+  .loginPanel h1 {
+    font-size: 26px;
+  }
+  .portalLinks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .kindCard {
+    padding: 14px;
+  }
+}

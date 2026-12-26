@@ -1,3 +1,14 @@
+import {
+  managed,
+  google,
+  authenticate,
+  attachSession,
+  checkSession,
+  IdentityFailure,
+} from "./identity.ts";
+import type { Session } from "@supabase/supabase-js";
+import { finishProfile, publicProvider, draft } from "./profiles.ts";
+import { sideOf } from "./src/shared.ts";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -21,7 +32,7 @@ if (
       new URL(origin).origin !== origin ||
       (privateStage
         ? (env.STAGING_ACCESS_KEY?.length || 0) < 32
-        : !env.SMTP_URL || !env.MAIL_FROM) ||
+        : !managed && (!env.SMTP_URL || !env.MAIL_FROM)) ||
       env.ISOLATED_STAGING !== "true"))
 )
   throw Error(
@@ -42,7 +53,9 @@ const cookie = (r: Response, value: string) =>
     maxAge: value ? 1209600000 : 0,
   });
 const mail =
-  local || privateStage ? null : nodemailer.createTransport(env.SMTP_URL!);
+  local || privateStage || managed
+    ? null
+    : nodemailer.createTransport(env.SMTP_URL!);
 const text = z.string().trim().min(1).max(160),
   long = text.max(6000).or(z.string().trim().min(1).max(6000)),
   optional = z.string().trim().max(1000).default("");
@@ -54,17 +67,6 @@ const amount = z.coerce
   .pipe(z.number().int().positive());
 const mode = z.enum(["Remote", "On-site"]),
   id = z.uuid();
-const profile = z.object({
-  area: text,
-  mode: z.enum(["Remote", "On-site", "Both"]),
-  category: text,
-  skills: text,
-  bio: long,
-  rate: amount,
-  languages: text,
-  schedule: text,
-  portfolio: optional,
-});
 const terms = z.object({
   title: text,
   scope: long,
@@ -163,16 +165,42 @@ app.use(
 app.use("/api/auth", rateLimit({ windowMs: 60000, limit: 25 }));
 const streams = new Map<Response, string>();
 app.get("/api/events", async (r, res) => {
+  if (managed) {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      const valid = await checkSession(c, sid(r));
+      await c.query("commit");
+      if (!valid) return res.sendStatus(401);
+    } catch (e) {
+      await c.query("rollback");
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
   const user = (
-    await pool.query("select uid from sessions where id=$1 and expires>now()", [
-      sid(r),
-    ])
+    await pool.query(
+      "select uid from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and a.active",
+      [sid(r)],
+    )
   ).rows[0];
   if (!user) return res.sendStatus(401);
   res.set({ "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
   res.flushHeaders();
   streams.set(res, user.uid);
-  const timer = setInterval(() => res.write(": ping\n\n"), 20000);
+  const timer = setInterval(async () => {
+    try {
+      const ok = await pool.query(
+        "select 1 from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and active",
+        [sid(r)],
+      );
+      if (!ok.rowCount) return res.end();
+      res.write(": ping\n\n");
+    } catch {
+      res.end();
+    }
+  }, 20000);
   res.on("close", () => {
     clearInterval(timer);
     streams.delete(res);
@@ -211,11 +239,11 @@ app.use("/api", async (r, res) => {
         403,
       );
     const me = await one(
-      "select a.id,email,name,verified,client,provider,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
+      "select a.id,email,name,verified,client,provider,onboarding,preferred_portal,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
       session,
     );
     const uid = me?.id;
-    const login = async (user: string, staff = false) => {
+    const login = async (user: string, staff = false, identity?: Session) => {
       const key = token();
       await rows("delete from sessions where id=$1", session);
       await rows(
@@ -225,6 +253,7 @@ app.use("/api", async (r, res) => {
         (r.headers["user-agent"] || "").slice(0, 150),
         staff,
       );
+      if (identity) await attachSession(c, digest(key), identity);
       cookie(res, key);
       return { ok: true };
     };
@@ -254,6 +283,9 @@ app.use("/api", async (r, res) => {
       };
     };
     if (write && route === "auth") {
+      if (managed && resource !== "logout")
+        return authenticate(c, r, res, resource, origin, login);
+      if (resource === "logout") res.clearCookie("bq_intent", { path: "/" });
       if (resource === "logout") {
         await rows(
           "delete from sessions where id=$1 or ($2 and uid=$3)",
@@ -309,7 +341,7 @@ app.use("/api", async (r, res) => {
       if (resource === "join") {
         const user = await one(
           "insert into accounts(name,email,hash) values($1,$2,$3) returning id",
-          text.parse(b.name),
+          text.parse(b.name ?? "Basqo member"),
           email,
           await argon.hash(pass),
         );
@@ -335,7 +367,7 @@ app.use("/api", async (r, res) => {
       return login(account.id, !!account.role);
     }
     const publicView = await rows(
-      `select p.*,a.name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where (p.owner=$1 or p.target=$1 or (active and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1)) order by created desc,p.id`,
+      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where (p.owner=$1 or p.target=$1 or (active and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1)) order by created desc,p.id`,
       uid,
     );
     if (!write && path === "state") {
@@ -349,8 +381,15 @@ app.use("/api", async (r, res) => {
         me: me || null,
         local,
         privateStage,
+        managed,
+        google,
         posts: publicView,
-        people,
+        people: people.map((p) => ({
+          id: p.id,
+          name: p.provider.name || p.name,
+          provider: publicProvider(p.provider),
+          available: p.available,
+        })),
         reviews,
         now: Date.now(),
         orders: [],
@@ -366,11 +405,11 @@ app.use("/api", async (r, res) => {
       return {
         ...base,
         orders: await rows(
-          "select o.*,a.name as buyername,p.name as providername from orders o join accounts a on a.id=o.buyer join accounts p on p.id=o.provider where buyer=$1 or o.provider=$1 order by o.created desc",
+          "select o.*,coalesce(a.client->>'name',a.name) as buyername,coalesce(p.provider->>'name',p.name) as providername from orders o join accounts a on a.id=o.buyer join accounts p on p.id=o.provider where buyer=$1 or o.provider=$1 order by o.created desc",
           uid,
         ),
         offers: await rows(
-          "select o.*,a.name from offers o join accounts a on a.id=o.provider join posts p on p.id=o.post where o.provider=$1 or p.owner=$1 order by o.created desc",
+          "select o.*,coalesce(a.provider->>'name',a.name) as name from offers o join accounts a on a.id=o.provider join posts p on p.id=o.post where o.provider=$1 or p.owner=$1 order by o.created desc",
           uid,
         ),
         notices: await rows(
@@ -413,7 +452,7 @@ app.use("/api", async (r, res) => {
     if (!write && route === "messages") {
       await member(id.parse(resource));
       return rows(
-        "select m.*,a.name,f.id as file from messages m join accounts a on a.id=m.sender left join files f on f.message=m.id where post=$1 order by created",
+        "select m.*,coalesce(case when p.owner=m.sender then a.client->>'name' else a.provider->>'name' end,a.name) as name,f.id as file from messages m join accounts a on a.id=m.sender join posts p on p.id=m.post left join files f on f.message=m.id where m.post=$1 order by m.created",
         resource,
       );
     }
@@ -429,7 +468,7 @@ app.use("/api", async (r, res) => {
     }
     if (!write && route === "exports") {
       const doc = await one(
-        `select o.*,a.name as buyername,b.name as providername from orders o join accounts a on a.id=o.buyer join accounts b on b.id=o.provider where o.id=$1 and $2 in(o.buyer,o.provider)`,
+        `select o.*,coalesce(a.client->>'name',a.name) as buyername,coalesce(b.provider->>'name',b.name) as providername from orders o join accounts a on a.id=o.buyer join accounts b on b.id=o.provider where o.id=$1 and $2 in(o.buyer,o.provider)`,
         id.parse(resource),
         uid,
       );
@@ -444,7 +483,7 @@ app.use("/api", async (r, res) => {
       ensure(doc || quote || post, "Private document.", 403);
       const item = doc || quote || post;
       const names = await rows(
-        "select name from accounts where id=$1 or id=$2",
+        "select coalesce(case when id=$1 then client->>'name' else provider->>'name' end,name) as name from accounts where id=$1 or id=$2",
         item.owner || item.buyer,
         item.provider || item.target,
       );
@@ -474,18 +513,43 @@ app.use("/api", async (r, res) => {
       };
     }
     ensure(write, "Not found", 404);
-    if (path === "profile/client") {
+    if (route === "profile") {
+      ensure(me.verified, "Verify your account before setup.", 403);
+      const side = sideOf(resource);
+      ensure(side, "Choose a portal.", 400);
+      if (path === "profile/" + side + "/draft") {
+        const content = draft.parse(b);
+        await rows(
+          "update accounts set onboarding=jsonb_set(onboarding,array[$1::text],$2::jsonb),preferred_portal=$3 where id=$4",
+          side + "Draft",
+          content,
+          side,
+          uid,
+        );
+        return {};
+      }
+      if (path === "profile/" + side + "/prefer") {
+        ensure(me[side], "Complete setup first.");
+        await rows(
+          "update accounts set preferred_portal=$1 where id=$2",
+          side,
+          uid,
+        );
+        return {};
+      }
+      ensure(path === "profile/" + side, "Not found", 404);
+      const { completed, privateFields } = finishProfile(side, b);
+      const fields =
+        side === "provider" ? "provider=$1,available=null" : "client=$1";
       await rows(
-        "update accounts set client=$1 where id=$2",
-        z.object({ area: text, type: text, preferences: optional }).parse(b),
-        uid,
-      );
-      return {};
-    }
-    if (path === "profile/provider") {
-      await rows(
-        "update accounts set provider=$1,available=null where id=$2",
-        profile.parse(b),
+        "update accounts set " +
+          fields +
+          ",onboarding=jsonb_set(onboarding-$2::text,array[$3::text],$4::jsonb), preferred_portal=$5 where id=$6",
+        completed,
+        side + "Draft",
+        side + "Private",
+        privateFields,
+        side,
         uid,
       );
       return {};
@@ -1023,6 +1087,27 @@ app.use("/api", async (r, res) => {
   };
   try {
     await c.query("begin");
+    if (managed && r.headers.cookie?.includes("bq=")) {
+      if (write)
+        ensure(
+          r.headers.origin === origin && r.headers["x-basqo"] === "1",
+          "Invalid origin",
+          403,
+        );
+      const valid = await checkSession(
+        c,
+        session,
+        path === "auth/logout" && write
+          ? b.all === true
+            ? "global"
+            : "local"
+          : undefined,
+      );
+      if (!valid) {
+        await c.query("delete from sessions where id=$1", [session]);
+        cookie(res, "");
+      }
+    }
     const key = r.headers["idempotency-key"];
     const user =
       write && key
@@ -1064,14 +1149,23 @@ app.use("/api", async (r, res) => {
     res.send(result);
   } catch (e) {
     await c.query("rollback");
+    if (e instanceof IdentityFailure) throw new Failure(e.message, 403);
     throw e;
   } finally {
     c.release();
   }
 });
+app.get("/auth/callback", (_r, res) =>
+  res
+    .set({
+      "Cache-Control": "private,no-store",
+      "Referrer-Policy": "no-referrer",
+    })
+    .sendFile(resolve("dist/index.html")),
+);
 app.use(express.static("dist", { index: false }));
 app.get(
-  /^\/(?:$|(?:services|categories|people|how-it-works|jobs|work|hire|me|join|verify|login|recover|account|saved|orders|inbox|notifications|documents|staff|install|safety|help|legal|pricing|privacy|accessibility)(?:\/[a-zA-Z0-9-]+){0,3}$)/,
+  /^\/(?:$|(?:enter|services|categories|people|how-it-works|jobs|work|hire|me|join|verify|login|recover|account|saved|orders|inbox|notifications|documents|staff|install|safety|help|legal|pricing|privacy|accessibility)(?:\/[a-zA-Z0-9-]+){0,3}$)/,
   (_r, res) => res.sendFile(resolve("dist/index.html")),
 );
 app.use((_r, res) => res.status(404).send("Page not found"));
@@ -1128,7 +1222,8 @@ async function worker() {
   }
 }
 try {
-  await pool.query("select id from accounts limit 1");
+  await pool.query("select id,onboarding from accounts limit 1");
+  if (managed) await pool.query("select auth_subject from accounts limit 1");
 } catch (error) {
   const code = (error as { code?: string }).code;
   const message = error instanceof Error ? error.message : "";

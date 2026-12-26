@@ -1,3 +1,14 @@
+import {
+  Auth,
+  Choices,
+  Enter,
+  Callback,
+  Setup,
+  route,
+  type DraftData,
+} from "./entry";
+import { sideOf, homeFor, type Side } from "./shared";
+import { Navigate } from "react-router-dom";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -75,15 +86,24 @@ type Person = {
   available: string;
 };
 type State = {
+  managed: boolean;
+  google: boolean;
   local: boolean;
   privateStage: boolean;
   now: number;
   me:
     | (Person & {
+        onboarding: DraftData;
+        preferred_portal: Side | null;
         email: string;
         verified: boolean;
         role: string;
-        client: { area: string; type: string; preferences: string };
+        client: {
+          name: string;
+          area: string;
+          type: string;
+          preferences: string;
+        };
       })
     | null;
   people: Person[];
@@ -137,7 +157,7 @@ const C = createContext<{
   act: (p: string, d?: Data, to?: string) => Promise<boolean>;
   busy: boolean;
 }>(null!);
-const useApp = () => useContext(C);
+export const useApp = () => useContext(C);
 const icons = [
   Camera,
   Palette,
@@ -283,7 +303,7 @@ function Form({
     </form>
   );
 }
-function Page({
+export function Page({
   title,
   sub,
   children,
@@ -455,6 +475,7 @@ function Welcome() {
           </Link>
         </div>
       </section>
+      {!s.me && <Choices home />}
       <div className="between">
         <h2>Explore services</h2>
         <Link className="more" to="/categories">
@@ -636,210 +657,6 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
             </Empty>
           )}
         </div>
-      </div>
-    </Page>
-  );
-}
-function Auth({ mode }: { mode: string }) {
-  const { s, act } = useApp(),
-    [reset, set] = useState(false),
-    join = mode === "join",
-    verify = mode === "verify",
-    recover = mode === "recover";
-  const title = join
-    ? "Join Basqo"
-    : verify
-      ? "Verify your email"
-      : recover
-        ? "Reset your password"
-        : "Sign in";
-  return (
-    <Page
-      title={title}
-      sub={
-        join
-          ? "Hire and offer services with one free account."
-          : verify
-            ? s.local || s.privateStage
-              ? "Private test environment. Use the preview code below with a test email."
-              : "Check your inbox for your single-use code."
-            : undefined
-      }
-    >
-      <div className="card stack">
-        {s.privateStage && (
-          <small>
-            Private staging · Use an alias ending in @example.org and a unique
-            password. Codes appear here for practice only. No email is sent.
-          </small>
-        )}
-        {s.local && (
-          <small>
-            Private preview · Use a test email and a unique test password. No
-            mail is sent.
-          </small>
-        )}
-        <Form
-          label={
-            verify ? "Verify" : recover && !reset ? "Send reset code" : title
-          }
-          submit={async (v) => {
-            if (recover && !reset) {
-              if (await act("auth/recover", v)) set(true);
-              return;
-            }
-            await act(
-              "auth/" + (reset ? "reset" : mode),
-              v,
-              join
-                ? "/verify"
-                : recover
-                  ? "/login"
-                  : sessionStorage.returnTo || "/account",
-            );
-          }}
-        >
-          {join && <Field label="Public display name" name="name" />}
-          {verify || reset ? (
-            <Field
-              key={sessionStorage.testCode}
-              label="One-time code"
-              name="code"
-              val={verify ? sessionStorage.testCode : ""}
-            />
-          ) : (
-            <Field type="email" label="Email" name="email" />
-          )}
-          {!verify && (!recover || reset) && (
-            <Field
-              type="password"
-              label="Password · 10 characters minimum"
-              name="password"
-            />
-          )}
-          {mode === "login" && (
-            <details>
-              <summary>Staff sign-in</summary>
-              <Field name="otp" label="Authenticator code" optional />
-            </details>
-          )}
-        </Form>
-        {verify ? (
-          <Action path="auth/resend">Resend code</Action>
-        ) : recover ? (
-          <>
-            <p>
-              {s.local
-                ? "Email recovery is disabled in this private preview."
-                : "If registered, check your email."}
-            </p>
-            <Link to="/login">Back to sign in</Link>
-          </>
-        ) : join ? (
-          <Link to="/login">Already registered? Sign in</Link>
-        ) : (
-          <>
-            {!s.privateStage && <Link to="/recover">Forgot password?</Link>}
-            <Link to="/join">Create an account</Link>
-          </>
-        )}
-      </div>
-    </Page>
-  );
-}
-function Setup({ provider }: { provider: boolean }) {
-  const {
-      s: { me },
-      act,
-    } = useApp(),
-    p = me?.provider,
-    c = me?.client;
-  return (
-    <Page
-      title={provider ? "Provider profile" : "Hiring profile"}
-      sub={
-        provider
-          ? "These details are public. Leave out contact details and exact addresses."
-          : "Your preferences are private."
-      }
-    >
-      <div className="card">
-        <Form
-          label="Save profile"
-          submit={(v) =>
-            act(
-              provider ? "profile/provider" : "profile/client",
-              v,
-              sessionStorage.returnTo || (provider ? "/work" : "/hire"),
-            )
-          }
-        >
-          <Field
-            name="area"
-            label={
-              provider ? "Service areas, separated by commas" : "Town or area"
-            }
-            val={provider ? p?.area : c?.area}
-          />
-          {provider ? (
-            <>
-              <Field
-                name="mode"
-                label="How you work"
-                options={["Both", "Remote", "On-site"]}
-                val={p?.mode}
-              />
-              <Field
-                name="category"
-                label="Category"
-                options={categories}
-                val={p?.category}
-              />
-              <Field
-                name="skills"
-                label="Skills and synonyms, comma-separated"
-                val={p?.skills}
-              />
-              <Field
-                name="bio"
-                label="About your work"
-                type="area"
-                val={p?.bio}
-              />
-              <Field
-                name="rate"
-                type="number"
-                label="Starting rate in USD"
-                val={p && p.rate / 100}
-              />
-              <Field name="languages" label="Languages" val={p?.languages} />
-              <Field name="schedule" label="Usual schedule" val={p?.schedule} />
-              <Field
-                name="portfolio"
-                label="Portfolio highlights (optional)"
-                type="area"
-                optional
-                val={p?.portfolio}
-              />
-            </>
-          ) : (
-            <>
-              <Field
-                name="type"
-                label="Hiring as"
-                options={["Individual", "Business"]}
-                val={c?.type}
-              />
-              <Field
-                name="preferences"
-                label="Communication preferences (optional)"
-                type="area"
-                optional
-                val={c?.preferences}
-              />
-            </>
-          )}
-        </Form>
       </div>
     </Page>
   );
@@ -1279,9 +1096,9 @@ function Listing({ p }: { p: Post }) {
           ) : !open ? (
             <Empty>This listing is {p.status}.</Empty>
           ) : !me ? (
-            <Gate />
+            <Gate role={service ? "client" : "provider"} />
           ) : !me.verified ? (
-            <A to="/verify">Verify email</A>
+            <Gate role={service ? "client" : "provider"} />
           ) : service ? (
             !me.client ? (
               <Gate role="client" />
@@ -1631,29 +1448,42 @@ function Workspace({ o }: { o: State["orders"][number] }) {
     </Page>
   );
 }
-function Gate({ role }: { role?: string }) {
-  const { s } = useApp();
-  useEffect(() => {
-    sessionStorage.returnTo = location.pathname + location.search;
-  }, []);
+function Gate({ role }: { role?: Side }) {
+  const {
+    s: { me },
+  } = useApp();
+  const action = (mode: string) =>
+    role
+      ? route(role, mode, location.pathname)
+      : "/" + mode + "?next=" + encodeURIComponent(location.pathname);
+  const draft =
+    role === "client"
+      ? me?.onboarding?.clientDraft
+      : me?.onboarding?.providerDraft;
   return (
     <div className="card stack">
       <h3>
-        {!s.me
+        {!me
           ? "Sign in to continue"
-          : !s.me.verified
-            ? "Verify your account"
-            : "Complete your " + role + " profile"}
+          : !me.verified
+            ? "Confirm your account"
+            : draft
+              ? "Resume your profile"
+              : role === "client"
+                ? "Set up your client portal"
+                : "Set up your provider portal"}
       </h3>
-      {!s.me ? (
+      {!me ? (
         <div className="actions">
-          <A to="/login">Sign in</A>
-          <A to="/join" tone="outline">
+          <A to={action("login")}>Sign in</A>
+          <A to={action("join")} tone="outline">
             Join free
           </A>
         </div>
       ) : (
-        <A to={s.me.verified ? "/join/" + role : "/verify"}>Continue</A>
+        <A to={action(me.verified ? "join" : "verify")}>
+          {draft ? "Resume setup" : "Continue"}
+        </A>
       )}
     </div>
   );
@@ -1685,31 +1515,108 @@ function Orders({ provider }: { provider?: boolean }) {
 }
 function Dashboard({ work }: { work: boolean }) {
   const { act, s } = useApp(),
-    me = s.me!;
+    me = s.me!,
+    side = work ? "provider" : "client";
+  const current = work ? me.provider : me.client;
+  const recommendations = work
+    ? s.posts
+        .filter(
+          (p) =>
+            p.kind === "standard" &&
+            p.status === "open" &&
+            p.owner !== me.id &&
+            !p.target,
+        )
+        .sort(
+          (a, b) =>
+            match(b.terms, me.provider, Date.parse(me.available) > s.now)
+              .score -
+            match(a.terms, me.provider, Date.parse(me.available) > s.now).score,
+        )
+        .slice(0, 4)
+    : [];
+  useEffect(() => {
+    if (me.preferred_portal !== side)
+      void act("profile/" + side + "/prefer", {});
+  }, [side]);
   return (
     <Page
       wide
-      title={work ? "Provider dashboard" : "Hiring dashboard"}
-      sub={"Welcome, " + me.name}
+      title={work ? "Provider portal" : "Client portal"}
+      sub={
+        "Welcome, " +
+        (current.name || me.name) +
+        " · " +
+        (current.type || "Individual")
+      }
     >
       <div className="actions">
         {work ? (
           <>
-            <A to="/jobs">Find jobs</A>
+            <A to="/jobs">Find work</A>
             <A tone="outline" to="/me/services/new">
               List a service
             </A>
           </>
         ) : (
-          <A to="/jobs/new">Post a job</A>
+          <>
+            <A to="/jobs/new">
+              <Plus /> Post a job
+            </A>
+            <A to="/people" tone="outline">
+              <Search /> Find providers
+            </A>
+          </>
         )}
-        <A tone="outline" to={work ? "/hire" : "/work"}>
-          Switch to {work ? "hiring" : "providing"}
+        <A
+          tone="outline"
+          to={
+            work
+              ? me.client
+                ? "/hire"
+                : "/join/client"
+              : me.provider
+                ? "/work"
+                : "/join/provider"
+          }
+        >
+          {work
+            ? me.client
+              ? "Client portal"
+              : "Also hire"
+            : me.provider
+              ? "Provider portal"
+              : "Also offer services"}
         </A>
         <A tone="outline" to={"/join/" + (work ? "provider" : "client")}>
           Edit profile
         </A>
       </div>
+      <div className="portalLinks">
+        <Link to="/inbox">
+          <MessageCircle /> Inbox{" "}
+          {s.notices.some((x) => !x.seen) &&
+            "· " + s.notices.filter((x) => !x.seen).length + " new"}
+        </Link>
+        <Link to="/orders">
+          <BriefcaseBusiness /> Agreements
+        </Link>
+        <Link to="/documents">
+          <FileText /> Documents
+        </Link>
+        <Link to="/saved">
+          <Bookmark /> Saved
+        </Link>
+      </div>
+      {work && recommendations.length > 0 && (
+        <>
+          <h2>Recommended jobs</h2>
+          <Cards posts={recommendations} />
+          <Link to="/jobs?recent=on">
+            Browse all jobs <ArrowRight />
+          </Link>
+        </>
+      )}
       {work && (
         <section className="card stack">
           <h3>Quick job availability</h3>
@@ -1742,6 +1649,23 @@ function Dashboard({ work }: { work: boolean }) {
           </Form>
         </section>
       )}
+      {s.notices.length > 0 && (
+        <>
+          <h2>Recent activity</h2>
+          <div className="stack">
+            {s.notices.slice(0, 3).map((n) => (
+              <Link key={n.id} className="card between" to={n.path}>
+                <span>
+                  {n.seen ? "" : "● "}
+                  {n.body}
+                  <small>{date(n.created)}</small>
+                </span>
+                <ChevronRight />
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
       <h2>Agreements</h2>
       <Orders provider={work} />
       {work && (
@@ -1769,15 +1693,28 @@ function Account() {
   const { s } = useApp(),
     me = s.me!;
   return (
-    <Page title={me.name} sub={me.email}>
+    <Page
+      title={(me.preferred_portal && me[me.preferred_portal]?.name) || me.name}
+      sub={me.email}
+    >
       <div className="card stack">
         {!me.verified ? (
-          <A to="/verify">Verify email</A>
+          <A to="/verify">Confirm your account</A>
         ) : (
           <>
-            <A to="/hire">Hire someone</A>
-            <A tone="outline" to="/work">
-              Offer services
+            <A to={me.client ? "/hire" : "/join/client"}>
+              {me.client
+                ? "Client portal"
+                : me.onboarding.clientDraft
+                  ? "Resume client setup"
+                  : "Also hire"}
+            </A>
+            <A tone="outline" to={me.provider ? "/work" : "/join/provider"}>
+              {me.provider
+                ? "Provider portal"
+                : me.onboarding.providerDraft
+                  ? "Resume provider setup"
+                  : "Also offer services"}
             </A>
           </>
         )}
@@ -1945,14 +1882,67 @@ function Screen() {
         <Categories all />
       </Page>
     );
-  if (["login", "recover"].includes(section) || (section === "join" && !id))
-    return <Auth mode={section} />;
+  if (section === "auth" && id === "callback") return <Callback />;
+  if (["login", "join", "verify", "recover", "enter"].includes(section)) {
+    const side = sideOf(id);
+    if (!side) {
+      if (section === "verify" && me?.verified)
+        return <Navigate to="/account" replace />;
+      return <Choices mode={section === "enter" ? "login" : section} />;
+    }
+    if (section === "enter") return <Enter side={side} />;
+    if (section === "join" && me?.verified) return <Setup side={side} />;
+    if (me && section !== "recover" && (me.verified || section !== "verify"))
+      return <Enter side={side} />;
+    return <Auth mode={section} side={side} />;
+  }
   if (section === "people") {
-    const people = s.people.filter((p) => !id || p.id === id);
+    const keywords = q.get("q")?.trim().toLowerCase() || "";
+    const area = q.get("area")?.trim().toLowerCase() || "";
+    const people = s.people.filter(({ id: personId, name, provider: p }) =>
+      id
+        ? personId === id
+        : [name, p.category, p.services, p.title, p.skills, p.bio]
+            .join(" ")
+            .toLowerCase()
+            .includes(keywords) &&
+          [p.area, p.mode].join(" ").toLowerCase().includes(area),
+    );
     return (
       <Page wide title="Service providers">
+        {!id && (
+          <form action="/people" className="card stack">
+            {q.get("job") && (
+              <input type="hidden" name="job" value={q.get("job")!} />
+            )}
+            <div className="grid">
+              <Field
+                name="q"
+                label="Service or skill"
+                val={q.get("q") || ""}
+                optional
+                hint="Photography, repairs…"
+              />
+              <Field
+                name="area"
+                label="Town or remote"
+                val={q.get("area") || ""}
+                optional
+                hint="Harare"
+              />
+            </div>
+            <button className="btn">
+              <Search />
+              Find providers
+            </button>
+          </form>
+        )}
         {!people.length ? (
-          <Empty>No public profiles yet.</Empty>
+          <Empty>
+            {area || keywords
+              ? "No matching providers. Try a broader search."
+              : "No public profiles yet."}
+          </Empty>
         ) : (
           <div className="grid">
             {people.map(({ id, name, provider: p, available }) => (
@@ -1962,9 +1952,15 @@ function Screen() {
                   <h3>{name}</h3>
                 </Link>
                 <strong>
-                  {p.category} · From {money(p.rate)}
+                  {p.title || p.category} · From {money(p.rate)} {p.unit}
                 </strong>
+                <small>
+                  {p.type || "Individual"} · {p.category}
+                </small>
                 <p>{p.bio}</p>
+                {p.services && <small>{p.services}</small>}
+                {p.description && <p>{p.description}</p>}
+                {p.qualifications && <small>{p.qualifications}</small>}
                 <small>
                   {p.mode} · {p.area} · {p.languages}
                 </small>
@@ -2037,11 +2033,14 @@ function Screen() {
         );
     }
   }
-  if (!me) return <Gate />;
-  if (section === "verify" && !me.verified) return <Auth mode="verify" />;
-  if (section === "account" || section === "verify") return <Account />;
-  if (!me.verified) return <Gate />;
-  if (section === "join") return <Setup provider={id === "provider"} />;
+  const needed = ["work", "me"].includes(section)
+    ? "provider"
+    : ["hire", "jobs"].includes(section)
+      ? "client"
+      : undefined;
+  if (!me) return <Gate role={needed} />;
+  if (section === "account") return <Account />;
+  if (!me.verified) return <Gate role={needed} />;
   if (["work", "me"].includes(section) && !me.provider)
     return <Gate role="provider" />;
   if (
@@ -2155,17 +2154,6 @@ function App() {
     window.scrollTo(0, 0);
     setError("");
     document.title = "Basqo · Find help. Find work.";
-    if (
-      ![
-        "/verify",
-        "/login",
-        "/join",
-        "/recover",
-        "/join/client",
-        "/join/provider",
-      ].includes(loc.pathname)
-    )
-      sessionStorage.removeItem("returnTo");
   }, [loc.key]);
   useEffect(() => {
     if (!s?.me) return;
@@ -2179,6 +2167,12 @@ function App() {
     setError("");
     try {
       const result = await api(path, data);
+      if (result.external && path === "auth/google") {
+        window.location.assign(result.external);
+        return true;
+      }
+      if (result.side && sideOf(result.side) && path.startsWith("auth/"))
+        to = route(result.side, "enter", result.next);
       if (result.code) sessionStorage.testCode = result.code;
       if (
         path === "auth/verify" ||
@@ -2192,7 +2186,11 @@ function App() {
       if (to) go(to.replace(":id", result.id));
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setError(
+        navigator.onLine
+          ? (e as Error).message
+          : "You’re offline. Reconnect and try again.",
+      );
       return false;
     } finally {
       setBusy(false);
@@ -2219,7 +2217,19 @@ function App() {
                   <Bell />
                   {s.notices.some((n) => !n.seen) && <i />}
                 </Link>
-                <A to="/account">{me.name.slice(0, 16)}</A>
+                {me.preferred_portal && me[me.preferred_portal] && (
+                  <Link
+                    className="portalShortcut"
+                    to={homeFor(me.preferred_portal)}
+                  >
+                    {me.preferred_portal === "client"
+                      ? "Client portal"
+                      : "Provider portal"}
+                  </Link>
+                )}
+                <A to="/account">
+                  <UserRound /> Account
+                </A>
               </>
             ) : (
               <>

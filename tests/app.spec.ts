@@ -26,16 +26,26 @@ test("join and publish", async ({ page }) => {
   await page.goto("/jobs/new/standard");
   await page.locator("main").getByText("Join free").click();
   for (const [name, v] of Object.entries({
-    name: "Test client",
     email: crypto.randomUUID() + "@example.com",
     password: crypto.randomUUID(),
   }))
     await page.locator("[name=" + name + "]").fill(v);
-  await page.locator("form button").click();
+  await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
-  await page.getByText("Continue").click();
-  await page.locator("[name=area]").fill("Harare");
-  await page.getByText("Save profile").click();
+  await page.getByText("Individual", { exact: true }).click();
+  const advance = page.getByRole("button", { name: "Continue", exact: true });
+  await advance.click();
+  for (const [key, value] of Object.entries({
+    given: "Sample",
+    surname: "Person",
+    display: "Client",
+    town: "Harare",
+  }))
+    await page.locator("[name=" + key + "]").fill(value);
+  await advance.click();
+  await page.getByText("I’m just browsing").click();
+  await advance.click();
+  await page.getByRole("button", { name: "Open client portal" }).click();
   for (const [name, v] of Object.entries({
     title: "Sample photograph",
     scope: "Outdoor portrait",

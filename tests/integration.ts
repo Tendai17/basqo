@@ -49,9 +49,23 @@ for (const run of [c, a, b, other]) {
   const x = await run("auth/join", { email, password, name: "Demo" });
   await run("auth/verify", { code: x.code });
   await run("auth/verify", { code: x.code }, 409);
-  await run("profile/client", { area: "Harare", type: "Individual" });
+  const common = {
+    display: "Demo",
+    given: "Private",
+    surname: "Example",
+    town: "Harare",
+    languages: "English",
+    type: "Individual",
+    mode: "Both",
+  };
+  await run("profile/client", common);
   if (run !== c)
     await run("profile/provider", {
+      ...common,
+      title: "Artist",
+      services: "Portraits",
+      experience: "Apprentice",
+      unit: "per hour",
       area: "Harare",
       mode: "Both",
       category: "Photography",

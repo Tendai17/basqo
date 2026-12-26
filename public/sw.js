@@ -1,4 +1,4 @@
-const version = "basqo-2";
+const version = "basqo-3";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches.open(version).then((c) => c.addAll(["/offline.html", "/192.png"])),
@@ -26,6 +26,7 @@ self.addEventListener("fetch", (e) => {
   if (
     u.origin !== location.origin ||
     u.pathname.startsWith("/api") ||
+    u.pathname.startsWith("/auth") ||
     e.request.method !== "GET"
   )
     return;

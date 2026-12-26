@@ -1,6 +1,6 @@
 # Basqo · Find help. Find work.
 
-[Open Basqo on Render](https://basqo.onrender.com/) · [Deployed source](https://github.com/Tendai17/basqo/tree/fe4064c9d60a9bf59c34eeda8d4516ff323461b8)
+[Open Basqo on Render](https://basqo.onrender.com/) · [Portal and sign-in setup](docs/auth-setup.md)
 
 **Private staging access** — Use `basqo` as the browser username and the value of `STAGING_ACCESS_KEY` from the owner's [Render environment settings](https://dashboard.render.com/web/srv-dcnrbo6c6qcc73e99ak0/env) as the password. Keep the key private. Allow a minute for the free service to wake.
 
@@ -12,8 +12,8 @@ Render deploys manually from this repository’s main branch. Private staging us
 
 Open the Render link above. Use test data only. Try Join free with a unique fictional email at example.org and a disposable password of 10+ characters. The staging verification field is prefilled. This simulates email and does not prove ownership. Real recovery mail is disabled for staging.
 
-1. Choose Post a job → Compare proposals. Complete your hiring profile, enter a sample job, preview and publish. In Account → Documents, open the brief and download its PDF.
-2. Sign out in Account. Register another test account, choose Account → Offer services, set up the provider and use Find work to propose. For quick jobs set matching areas and skills first, then go available in the provider dashboard. For packages use List a service.
+1. Select **Join free → I need a service**. Confirm the preview code and choose Individual or Firm. Finish setup to reach [/hire](https://basqo.onrender.com/hire). Post a job or find providers.
+2. Use **Also offer services** to add a provider profile to your account, or sign out and join as a separate provider to respond to the first account’s job. Choose **I offer services**, complete setup and open [/work](https://basqo.onrender.com/work). For quick jobs set matching areas and skills, then go available. Use List a service to publish a package.
 3. Sign back in as the client. Use Inbox to open the proposal and confirm. Alternatively request a package or a custom quote from Explore. The provider confirms a package and the client accepts a quote.
 4. Open Agreements. The provider starts work and submits a note. The client can request revisions or approve and review. Direct payment controls only record statements. Do not send money.
 5. Installation depends on browser and preview support. See /install. The private link requires the staging access key. It is not a public deployment or a backup.
