@@ -10,9 +10,14 @@ services:
     autoDeployTrigger: "off"
     envVars:
       - { key: TRUST_PROXY, value: "1" }
-      - { key: ISOLATED_STAGING, value: "true" }
-      - { key: BASQO_STAGE, value: private }
+      - { key: BASQO_STAGE, value: live }
+      - { key: ISOLATED_STAGING, value: "false" }
+      - { key: IDENTITY_SOURCE, value: supabase }
+      - { key: GOOGLE_ENABLED, value: "false" }
       - { key: SESSION_KEY, generateValue: true }
-      - { key: STAGING_ACCESS_KEY, generateValue: true }
+      - { key: ORIGIN, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_PUBLISHABLE_KEY, sync: false }
       - { key: SUPABASE_DB_URL, sync: false }
+      - { key: LIVE_DB_PASSWORD, sync: false }
       - { key: DB_CA, sync: false }

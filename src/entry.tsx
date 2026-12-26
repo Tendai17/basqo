@@ -129,13 +129,24 @@ export function Callback() {
   }, []);
   return (
     <Page title={failed ? "Sign-in wasn’t completed" : "Signing you in…"}>
-      {failed && <Link to="/login">Choose a portal and try again</Link>}
+      {failed && (
+        <>
+          <p>
+            Open your latest link in the browser where you requested it. If your
+            address is confirmed, sign in with your password.
+          </p>
+          <Link to="/login">Choose a portal and try again</Link>
+        </>
+      )}
     </Page>
   );
 }
 export function Auth({ mode, side }: { mode: string; side: Side }) {
   const { s, act, busy } = useApp();
-  const [reset, setReset] = useState(false),
+  const query = useLocation().search;
+  const fromLink =
+    mode === "recover" && new URLSearchParams(query).get("reset") === "1";
+  const [reset, setReset] = useState(fromLink),
     [show, toggle] = useState(false),
     [wait, setWait] = useState(0),
     [sent, setSent] = useState(false);
@@ -177,7 +188,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.currentTarget));
-    const data = { ...fields, side, next };
+    const data = { ...fields, side, next, fromLink };
     if (recover && !reset) {
       if (await act("auth/recover", data)) setReset(true);
       return;
@@ -186,7 +197,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     await act(
       "auth/" + (reset ? "reset" : mode),
       data,
-      route(side, dest, next),
+      reset ? route(side, dest) + "?updated=1" : route(side, dest, next),
     );
   }
   return (
@@ -208,7 +219,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
       </aside>
       <section className="card stack loginPanel">
         <h1>{heading}</h1>
-        {basic && (
+        {basic && s.google && (
           <>
             <button
               className="btn outline"
@@ -217,9 +228,6 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             >
               <span className="googleMark">G</span> Continue with Google
             </button>
-            {!s.google && (
-              <small>Google sign-in is unavailable in this environment.</small>
-            )}
             <div className="divider">Continue with email</div>
           </>
         )}
@@ -236,16 +244,20 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
           <p>
             {preview
               ? "The code below is for the private preview only. It does not verify a real email address."
-              : "If you’re eligible to join, check your inbox for a one-time code."}
+              : "Check your inbox and spam folder. Open the confirmation link in this browser, or enter the code if your email includes one."}
           </p>
         )}
-        {reset && (
+        {reset && !fromLink && (
           <p>
-            If this address has an account, enter the recovery code sent to it.
+            If this address has an account, open the reset link in this browser
+            or use the recovery code in your email.
           </p>
+        )}
+        {login && new URLSearchParams(query).has("updated") && (
+          <p role="status">Password updated. Sign in with your new password.</p>
         )}
         <form className="stack" onSubmit={submit}>
-          {!verify && (
+          {!verify && !fromLink && (
             <label>
               Email address
               <input
@@ -260,7 +272,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
               />
             </label>
           )}
-          {(verify || reset) && (
+          {(verify || reset) && !fromLink && (
             <label>
               One-time code
               <input
@@ -315,7 +327,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                 : recover
                   ? reset
                     ? "Update password"
-                    : "Send recovery code"
+                    : "Send reset email"
                   : "Sign in"}
             <ArrowRight />
           </button>
@@ -331,12 +343,14 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                 }
               }}
             >
-              {wait ? "Resend in " + wait + "s" : "Resend code"}
+              {wait
+                ? "Resend in " + wait + "s"
+                : preview
+                  ? "Resend code"
+                  : "Resend email"}
             </button>
             {sent && (
-              <small role="status">
-                Code requested. Use the most recent one.
-              </small>
+              <small role="status">Use the latest email to continue.</small>
             )}
           </>
         )}

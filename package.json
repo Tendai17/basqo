@@ -1,7 +1,7 @@
 {
   "name": "basqo",
   "version": "1.0.0",
-  "description": "Basqo private marketplace preview",
+  "description": "Basqo services marketplace",
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
     "build": "vite build",

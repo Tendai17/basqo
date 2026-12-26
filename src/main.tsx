@@ -1264,7 +1264,8 @@ function Listing({ p }: { p: Post }) {
   );
 }
 function Attachment({ set }: { set: (v: string) => void }) {
-  return useApp().s.local ? (
+  const { s } = useApp();
+  return s.local || s.managed ? (
     <label>
       Optional image · up to 2 MB
       <input
@@ -1841,11 +1842,11 @@ const info: Record<string, [string, string]> = {
   ],
   legal: [
     "Terms of use",
-    "Private evaluation only. Use synthetic data and test transactions. No regulated services, commercial use or real payments. Launch terms are pending legal review.",
+    "Only offer services you are authorized to provide. Agree on scope, price and delivery before starting. Basqo records agreements and payment updates. It does not hold or transfer funds.",
   ],
   privacy: [
     "Privacy",
-    "Use a test email and a public alias. Provider profiles, reviews and published listings are visible to other visitors. Agreements and conversations are private to participants. Request deletion from Account.",
+    "Supabase authenticates your email and stores your account and activity. Your display name, published listings, provider profile and reviews can be public. Keep contact details out of public text. Agreements, messages and attachments are available to participants. Request deletion from Account.",
   ],
   accessibility: [
     "Accessibility",
@@ -1857,7 +1858,7 @@ const info: Record<string, [string, string]> = {
   ],
   help: [
     "Help and support",
-    "Report problems from a listing or agreement. For account support and appeals, sign in and use the support form. This preview has no live support team.",
+    "Report problems from a listing or agreement. For account support and appeals, sign in and use the support form. Support requests are recorded for review.",
   ],
 };
 function Screen() {
@@ -1865,6 +1866,7 @@ function Screen() {
     { me } = s,
     [section, id, edit] = location.pathname.slice(1).split("/"),
     q = new URLSearchParams(location.search);
+  if (!section && s.managed && q.has("code")) return <Callback />;
   if (!section) return <Welcome />;
   if (info[section])
     return (
@@ -2173,7 +2175,9 @@ function App() {
       }
       if (result.side && sideOf(result.side) && path.startsWith("auth/"))
         to = route(result.side, "enter", result.next);
-      if (result.code) sessionStorage.testCode = result.code;
+      if (path === "auth/callback" && sideOf(result.resetSide))
+        to = route(result.resetSide, "recover") + "?reset=1";
+      if (result.code && !s?.managed) sessionStorage.testCode = result.code;
       if (
         path === "auth/verify" ||
         path === "auth/logout" ||
@@ -2276,7 +2280,7 @@ function App() {
             </Link>
           ))}
         </div>
-        <small>Private preview · Use test data only</small>
+        {s && !s.managed && <small>Private preview · Use test data only</small>}
       </footer>
     </>
   );

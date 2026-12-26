@@ -47,7 +47,26 @@ function unseal(blob: string, purpose: string) {
     Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString(),
   );
 }
-function sdk(verifier = "") {
+// Only the project's own Auth configuration can select an immediate session.
+// For email links the SDK must keep PKCE enabled.
+async function signupFlow() {
+  try {
+    const response = await fetch(
+      new URL("/auth/v1/settings", env.SUPABASE_URL),
+      {
+        headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
+        signal: AbortSignal.timeout(4000),
+        redirect: "error",
+      },
+    );
+    if (response.ok && (await response.json()).mailer_autoconfirm === true)
+      return "implicit";
+  } catch {
+    // Default to PKCE if the settings endpoint is unavailable.
+  }
+  return "pkce";
+}
+function sdk(verifier = "", flowType: "pkce" | "implicit" = "pkce") {
   const values = new Map<string, string>();
   if (verifier) values.set("basqo-code-verifier", verifier);
   const { auth } = createClient(
@@ -55,7 +74,7 @@ function sdk(verifier = "") {
     env.SUPABASE_PUBLISHABLE_KEY!,
     {
       auth: {
-        flowType: "pkce",
+        flowType,
         autoRefreshToken: false,
         persistSession: true,
         detectSessionInUrl: false,
@@ -79,6 +98,8 @@ type Intent = {
   next: string;
   expires: number;
   verifier?: string;
+  recovery?: boolean;
+  resetCode?: string;
   email?: string;
 };
 function remember(
@@ -122,6 +143,30 @@ const opaque = (s: Session, id: string) =>
   seal({ access_token: s.access_token, refresh_token: s.refresh_token }, id);
 export class IdentityFailure extends Error {}
 const denied = "Sign-in failed. Check your details or start again.";
+function deliveryError(error: { code?: string; status?: number } | null) {
+  if (
+    !error ||
+    ["user_already_exists", "email_exists", "user_not_found"].includes(
+      error.code || "",
+    )
+  )
+    return;
+  if (error.code === "weak_password")
+    throw new IdentityFailure("Choose a stronger password.");
+  if (error.status === 429)
+    throw new IdentityFailure(
+      "Too many requests. Please wait before trying again.",
+    );
+  if (error.code === "email_address_not_authorized")
+    throw new IdentityFailure(
+      "Email delivery is not configured for public registration yet. Please try again later.",
+    );
+  if (error.code === "email_address_invalid")
+    throw new IdentityFailure("Check your email address.");
+  throw new IdentityFailure(
+    "Basqo could not send the email. Please try again later or contact support.",
+  );
+}
 export async function authenticate(
   c: PoolClient,
   r: Request,
@@ -132,9 +177,11 @@ export async function authenticate(
 ) {
   const b = r.body,
     intent = readIntent(r);
-  const side = ["callback", "verify", "resend"].includes(resource)
-    ? intent?.side
-    : sideOf(b.side);
+  const linkReset = resource === "reset" && b.fromLink === true;
+  const side =
+    linkReset || ["callback", "verify", "resend"].includes(resource)
+      ? intent?.side
+      : sideOf(b.side);
   if (!side)
     throw new IdentityFailure(
       "Choose a side again. Your sign-in request expired.",
@@ -144,7 +191,8 @@ export async function authenticate(
     ["callback", "verify"].includes(resource) ? intent?.next : b.next,
   );
   const { auth, verifier } = sdk(
-    resource === "callback" ? intent?.verifier : undefined,
+    resource === "callback" || linkReset ? intent?.verifier : undefined,
+    resource === "join" ? await signupFlow() : "pkce",
   );
   const redirectTo = origin + "/auth/callback";
   let session: Session | null = null;
@@ -167,37 +215,67 @@ export async function authenticate(
   if (resource === "callback") {
     if (!intent?.verifier)
       throw new IdentityFailure(
-        "Google sign-in expired. Start again in the same browser.",
+        "This link expired or belongs to another browser. Try signing in or request a new link.",
       );
-    session = (
-      await auth.exchangeCodeForSession(
-        z.string().min(1).max(2048).parse(b.code),
-      )
-    ).data.session;
+    const code = z.string().min(1).max(1024).parse(b.code);
+    if (intent.recovery) {
+      remember(res, side, next, {
+        ...intent,
+        resetCode: code,
+        expires: Math.min(intent.expires, Date.now() + 300000),
+      });
+      return { resetSide: side };
+    }
+    session = (await auth.exchangeCodeForSession(code)).data.session;
   } else {
     const email = z
-      .email()
+      .string()
+      .trim()
       .max(254)
-      .parse(["resend", "verify"].includes(resource) ? intent?.email : b.email)
+      .pipe(z.email({ pattern: z.regexes.html5Email }))
+      .parse(
+        linkReset || ["resend", "verify"].includes(resource)
+          ? intent?.email
+          : b.email,
+      )
       .toLowerCase();
     if (resource === "recover") {
-      await auth.resetPasswordForEmail(email);
+      const { error } = await auth.resetPasswordForEmail(email, { redirectTo });
+      deliveryError(error);
+      remember(res, side, next, {
+        email,
+        verifier: verifier(),
+        recovery: true,
+      });
       return { sent: true };
     }
     if (resource === "reset") {
       const password = z.string().min(10).max(128).parse(b.password);
-      const { data, error } = await auth.verifyOtp({
-        type: "recovery",
-        email,
-        token: z.string().trim().min(6).max(12).parse(b.code),
-      });
-      if (error || !data.user)
-        throw new IdentityFailure("Invalid or expired recovery code.");
+      if (
+        linkReset &&
+        (!intent?.resetCode || !intent.recovery || !intent.verifier)
+      )
+        throw new IdentityFailure("Request a new reset link.");
+      const { data, error } = linkReset
+        ? await auth.exchangeCodeForSession(intent!.resetCode!)
+        : await auth.verifyOtp({
+            type: "recovery",
+            email,
+            token: z.string().trim().min(6).max(12).parse(b.code),
+          });
+      if (
+        error ||
+        !data.user ||
+        !data.session ||
+        data.user.email?.toLowerCase() !== email
+      )
+        throw new IdentityFailure("Invalid or expired recovery link or code.");
       if ((await auth.updateUser({ password })).error)
         throw new IdentityFailure(
           "Cannot update this password. Request another code.",
         );
       await auth.signOut({ scope: "global" });
+      res.clearCookie("bq_intent", { path: "/" });
       await c.query(
         "delete from sessions where uid in (select id from accounts where auth_subject=$1)",
         [data.user.id],
@@ -213,34 +291,40 @@ export async function authenticate(
         })
       ).data.session;
     } else if (resource === "resend") {
-      await auth.resend({ email, type: "signup" });
+      const { error } = await auth.resend({
+        email,
+        type: "signup",
+        options: { emailRedirectTo: redirectTo },
+      });
+      deliveryError(error);
+      remember(res, side, intent?.next, { email, verifier: verifier() });
       return { sent: true };
     } else {
       const password = z.string().min(10).max(128).parse(b.password);
       if (resource === "join") {
-        const result = await auth.signUp({ email, password });
-        if (result.data.session) {
-          await auth.signOut();
-          throw new IdentityFailure("Enable email confirmation before signup.");
+        const result = await auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: redirectTo },
+        });
+        deliveryError(result.error);
+        session = result.data.session;
+        if (!session) {
+          remember(res, side, next, { email, verifier: verifier() });
+          return { sent: true };
         }
-        if (
-          result.error &&
-          ["weak_password", "over_email_send_rate_limit"].includes(
-            result.error.code || "",
-          )
-        )
-          throw new IdentityFailure(
-            "Use a stronger password or wait before retrying.",
-          );
-        remember(res, side, next, { email });
-        return { sent: true };
-      }
-      if (resource !== "login") throw new IdentityFailure(denied);
-      session = (await auth.signInWithPassword({ email, password })).data
-        .session;
+      } else if (resource === "login") {
+        session = (await auth.signInWithPassword({ email, password })).data
+          .session;
+      } else throw new IdentityFailure(denied);
     }
   }
-  if (!session) throw new IdentityFailure(denied);
+  if (!session)
+    throw new IdentityFailure(
+      resource === "callback" || resource === "verify"
+        ? "This link or code is invalid or expired. Try signing in if you already confirmed your email."
+        : denied,
+    );
   const {
     data: { user },
   } = await auth.getUser(session.access_token);
@@ -295,7 +379,7 @@ export async function checkSession(
 ) {
   const row = (
     await c.query(
-      "select auth_subject,auth_tokens from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and active and (role is null or (s.staff and a.mfa is not null)) for update of s",
+      "select auth_subject,auth_tokens,a.email from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and active and (role is null or (s.staff and a.mfa is not null)) for update of s",
       [id],
     )
   ).rows[0];
@@ -307,6 +391,7 @@ export async function checkSession(
     error ||
     !data.session ||
     data.user?.id !== row.auth_subject ||
+    data.user?.email?.toLowerCase() !== row.email ||
     !data.user?.email_confirmed_at
   )
     return false;

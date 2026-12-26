@@ -17,9 +17,9 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import argon from "argon2";
 import { verify } from "otplib";
-import nodemailer from "nodemailer";
+
 import sharp from "sharp";
-import { connect, env, local, privateStage } from "./connection.ts";
+import { connect, env, local, live, privateStage } from "./connection.ts";
 import { match, transition, type Terms, type Profile } from "./src/shared.ts";
 import { documentPDF } from "./pdf.ts";
 const port = Number(env.PORT || 3000),
@@ -30,13 +30,12 @@ if (
   (!local &&
     (!origin.startsWith("https://") ||
       new URL(origin).origin !== origin ||
-      (privateStage
-        ? (env.STAGING_ACCESS_KEY?.length || 0) < 32
-        : !managed && (!env.SMTP_URL || !env.MAIL_FROM)) ||
-      env.ISOLATED_STAGING !== "true"))
+      (live
+        ? !managed || env.ISOLATED_STAGING !== "false"
+        : !privateStage || (env.STAGING_ACCESS_KEY?.length || 0) < 32)))
 )
   throw Error(
-    "Configure isolated staging, HTTPS origin, SMTP and a session key",
+    "Configure live Supabase Auth or isolated private staging, HTTPS and a session key",
   );
 const pool = connect(),
   app = express();
@@ -52,10 +51,6 @@ const cookie = (r: Response, value: string) =>
     sameSite: "lax",
     maxAge: value ? 1209600000 : 0,
   });
-const mail =
-  local || privateStage || managed
-    ? null
-    : nodemailer.createTransport(env.SMTP_URL!);
 const text = z.string().trim().min(1).max(160),
   long = text.max(6000).or(z.string().trim().min(1).max(6000)),
   optional = z.string().trim().max(1000).default("");
@@ -111,7 +106,7 @@ app.use(
     },
   }),
   (_r, res, next) => {
-    res.set("X-Robots-Tag", "noindex");
+    if (!live) res.set("X-Robots-Tag", "noindex");
     next();
   },
 );
@@ -265,12 +260,6 @@ app.use("/api", async (r, res) => {
         user,
         purpose,
       );
-      if (mail)
-        await rows(
-          "insert into outbox(email,payload) values($1,$2)",
-          email,
-          "Basqo " + purpose + " code (20 minutes): " + code,
-        );
       return {
         sent: true,
         code:
@@ -968,10 +957,7 @@ app.use("/api", async (r, res) => {
         body,
       );
       if (b.image) {
-        ensure(
-          local,
-          "Uploads disabled until private storage and scanning are configured.",
-        );
+        ensure(local || live, "Uploads are disabled on this site.");
         ensure(
           !(await one(
             "select 1 from files f join messages m on m.id=f.message where post=$1 offset 19",
@@ -991,7 +977,12 @@ app.use("/api", async (r, res) => {
           "insert into files values(default,$1,$2)",
           m.id,
           await img
-            .resize({ width: 1600, withoutEnlargement: true })
+            .resize({
+              width: 1600,
+              height: 1600,
+              fit: "inside",
+              withoutEnlargement: true,
+            })
             .webp()
             .toBuffer(),
         );
@@ -1203,27 +1194,20 @@ async function worker() {
   await pool.query(
     "update offers set status='expired' where status='pending' and expires<=now()",
   );
-  if (mail) {
-    const task = (
-      await pool.query(
-        "update outbox set attempts=attempts+1,due=now()+interval '2 minutes' where id=(select id from outbox where attempts<5 and due<=now() for update skip locked limit 1) returning *",
-      )
-    ).rows[0];
-    if (task) {
-      await mail.sendMail({
-        from: env.MAIL_FROM,
-        to: task.email,
-        subject: "Basqo account",
-        text: task.payload,
-      });
-      await pool.query("delete from outbox where id=$1", [task.id]);
-    }
-    await pool.query("delete from outbox where attempts>=5 and due<now()");
-  }
 }
 try {
   await pool.query("select id,onboarding from accounts limit 1");
-  if (managed) await pool.query("select auth_subject from accounts limit 1");
+  if (live) {
+    const role = await pool.query(
+      "select current_user as login,current_schema as namespace",
+    );
+    if (
+      role.rows[0].login !== "basqo_runtime" ||
+      role.rows[0].namespace !== "basqo"
+    )
+      throw Error("Unexpected live database");
+    await pool.query("select auth_subject from accounts limit 1");
+  }
 } catch (error) {
   const code = (error as { code?: string }).code;
   const message = error instanceof Error ? error.message : "";
