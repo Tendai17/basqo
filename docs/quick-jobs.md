@@ -6,7 +6,7 @@ Apply the [account separation migration](../supabase/migrations/20261227054606_m
 
 ## Two-account walkthrough
 
-1. Open separate browser profiles. In the provider portal, complete a Photography profile with Food photography, Product photography and Photo editing. Choose Both or On-site, then set availability for Avondale, Harare. Select Photography, a 25 km radius and a minimum below USD 50. Ensure working hours cover the requested slot.
+1. Use two tabs in the same browser and sign in separately in each. In the provider portal, complete a Photography profile with Food photography, Product photography and Photo editing. Choose Both or On-site, then set availability for Avondale, Harare. Select Photography, a 25 km radius and a minimum below USD 50. Ensure working hours cover the requested slot.
 2. In the client profile open [/jobs/new/quick](https://basqo.onrender.com/jobs/new/quick). Describe photographing a restaurant menu in Avondale, apply the suggestions and check the skills. Select negotiable, USD 50 and a future start, with the response deadline earlier. Review and publish.
 3. Open the provider invitation and tap Considering this job. Check the client count. Counter at USD 60 with a note. On the client, select Negotiate and send USD 55. Accept the latest terms as provider. Review and confirm as client. Both portals should show the same agreement, PDF and private chat.
 4. On a different request check decline, expiry and pausing availability. Cancellation follows the existing agreement process. Search again creates a new request after both parties resolve cancellation.

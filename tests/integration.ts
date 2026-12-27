@@ -4,6 +4,7 @@ import { PDFDocument } from "pdf-lib";
 const origin = "http://localhost:3100";
 function account() {
   let cookie = "";
+  const tab = crypto.randomUUID();
   return async (
     path: string,
     data?: object,
@@ -16,6 +17,7 @@ function account() {
         origin,
         cookie,
         "X-Basqo": "1",
+        "X-Basqo-Tab": tab,
         "Content-Type": "application/json",
         "Idempotency-Key": key,
       },

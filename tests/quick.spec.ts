@@ -1,13 +1,20 @@
-import { test, expect, type BrowserContext } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 const origin = "http://localhost:3100";
-async function setup(ctx: BrowserContext, provider: boolean) {
+async function setup(page: Page, provider: boolean) {
+  await page.goto("/");
+  await expect(page.locator(".hero")).toBeVisible();
+  const selector = await page.evaluate(() =>
+    sessionStorage.getItem("basqo.tab")!,
+  );
   const call = async (path: string, data: object) => {
-    const res = await ctx.request.post(origin + "/api/" + path, {
+    const res = await page.request.post(origin + "/api/" + path, {
       data,
       headers: {
         Origin: origin,
         "X-Basqo": "1",
+        "X-Basqo-Tab": selector,
         "Idempotency-Key": randomUUID(),
       },
     });
@@ -51,14 +58,15 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
 }) => {
   test.setTimeout(90000);
   const a = await browser.newContext({
-      viewport: { width: 360, height: 840 },
-      permissions: [],
-    }),
-    b = await browser.newContext({ viewport: { width: 390, height: 880 } });
-  await setup(a, false);
-  await setup(b, true);
+    viewport: { width: 360, height: 840 },
+    permissions: [],
+  });
+  // Both tabs share every cookie and the same localStorage.
   const client = await a.newPage(),
-    provider = await b.newPage();
+    provider = await a.newPage();
+  await provider.setViewportSize({ width: 390, height: 880 });
+  await setup(client, false);
+  await setup(provider, true);
   for (const page of [client, provider]) {
     page.on("pageerror", (e) => console.log(e.message));
     page.on("response", async (r) => {
@@ -136,7 +144,8 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
   await expect(client.getByText("Hire confirmed")).toBeVisible();
   await provider.getByText("Open agreement").click();
   await expect(provider.getByText("Hire confirmed")).toBeVisible();
-  expect(provider.url()).toEqual(client.url());
+  const agreement = client.url();
+  expect(provider.url()).toEqual(agreement);
   for (const [i, page] of [client, provider].entries()) {
     await page.goto(origin + "/quick-jobs");
     await expect(page.locator(".mobileNav .bolt .count")).toHaveCount(0);
@@ -150,25 +159,65 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
     await page.goto(origin + (i ? "/hire" : "/work"));
     await expect(page).toHaveURL(new RegExp(i ? "/work$" : "/hire$"));
   }
+  // Reopen the agreement in both tabs and complete the job.
+  for (const p of [client, provider]) {
+    await p.goto(agreement);
+    await expect(p.getByText("Hire confirmed")).toBeVisible();
+    const [download] = await Promise.all([
+      p.waitForEvent("download"),
+      p.getByRole("button", { name: "Download PDF" }).click(),
+    ]);
+    expect(
+      (await readFile(await download.path())).subarray(0, 5).toString(),
+    ).toBe("%PDF-");
+  }
+  const message = "Here is the final brief for " + title;
+  await client.getByLabel("Message", { exact: true }).fill(message);
+  await client.getByRole("button", { name: "Send message" }).click();
+  await expect(provider.getByText(message, { exact: true })).toBeVisible({
+    timeout: 10000,
+  });
+  provider.once("dialog", (dialog) => dialog.accept());
+  await provider.getByRole("button", { name: "Start work" }).click();
+  await provider
+    .locator("summary")
+    .filter({ hasText: "Submit delivery" })
+    .click();
+  const form = provider
+    .locator("details[open]")
+    .filter({ hasText: "Submit delivery" });
+  await form.getByLabel("Details").fill("Restaurant menu photos delivered.");
+  await form.getByRole("button", { name: "Submit delivery" }).click();
+  client.once("dialog", (dialog) => dialog.accept());
+  await client.getByRole("button", { name: "Approve completion" }).click();
+  for (const p of [client, provider])
+    await expect(
+      p.locator(".pill").filter({ hasText: /^completed$/ }),
+    ).toBeVisible({
+      timeout: 10000,
+    });
+  await provider.goto(origin + "/account");
+  await provider.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(provider.locator(".hero")).toBeVisible();
+  await client.reload();
+  await expect(
+    client.locator(".pill").filter({ hasText: /^completed$/ }),
+  ).toBeVisible();
   await a.close();
-  await b.close();
 });
 test("Account photos and notification settings persist after reload", async ({
   page,
-  context,
 }) => {
-  await setup(context, true);
+  await setup(page, true);
   await page.goto("/account");
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "avatar.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        "base64",
-      ),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "avatar.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
   await page.getByRole("button", { name: "Upload image" }).click();
   const photo = page.locator(".mediaGrid img");
   await expect(photo).toBeVisible();

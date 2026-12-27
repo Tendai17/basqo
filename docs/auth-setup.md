@@ -1,6 +1,6 @@
 # Basqo sign-in and deployment
 
-The public site is [basqo.onrender.com](https://basqo.onrender.com/). Sign in or join as a client or provider. Use /signup/client or /signup/provider and the matching /login/client or /login/provider page. Each Supabase user UUID maps to a single permanent marketplace role. Sign out before registering a second account with a different verified email. Client and provider workspaces use the same agreements. A personal or firm profile never grants staff access.
+The public site is [basqo.onrender.com](https://basqo.onrender.com/). Sign in or join as a client or provider. Use /signup/client or /signup/provider and the matching /login/client or /login/provider page. Each Supabase user UUID maps to a single permanent marketplace role. Open a fresh tab to register a second account with a different verified identity. To reuse the current tab, sign out first. Client and provider workspaces use the same agreements. A personal or firm profile never grants staff access.
 
 ## Supabase Auth
 

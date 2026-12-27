@@ -14,6 +14,8 @@ export async function checkIdentity(c: PoolClient) {
   });
   const { authenticate, changePassword, attachSession, checkSession } =
     await import("../identity.ts");
+  const tab = crypto.randomUUID();
+  const cleared: string[] = [];
   let sid = "";
   let cookie = "",
     uid = "";
@@ -21,14 +23,23 @@ export async function checkIdentity(c: PoolClient) {
     cookie(name: string, v: string) {
       cookie = name + "=" + v;
     },
-    clearCookie() {
+    clearCookie(name: string) {
+      cleared.push(name);
       cookie = "";
     },
   } as unknown as ServerResponse;
-  const request = (path: string, body: Record<string, string | boolean>) =>
+  const request = (
+    path: string,
+    body: Record<string, string | boolean>,
+    tabId: string = tab,
+  ) =>
     authenticate(
       c,
-      { body, headers: { cookie } } as Request,
+      {
+        body,
+        path: "/auth/" + path,
+        headers: { cookie, "x-basqo-tab": tabId },
+      } as unknown as Request,
       res,
       path,
       "https://basqo.example",
@@ -141,6 +152,10 @@ export async function checkIdentity(c: PoolClient) {
           await request("phone", { ...sms, signup: true });
           assert.ok(!cookie.includes(user.phone));
           await assert.rejects(
+            request("phone-verify", code, crypto.randomUUID()),
+            /expired/,
+          );
+          await assert.rejects(
             request("phone-verify", { code: "000000" }),
             /expired/,
           );
@@ -155,6 +170,10 @@ export async function checkIdentity(c: PoolClient) {
           if (kind === "facebook")
             assert.equal(url.searchParams.get("scopes"), "email");
           assert.ok(url.searchParams.get("code_challenge"));
+          await assert.rejects(
+            request("callback", code, crypto.randomUUID()),
+            /expired/,
+          );
           const original = cookie;
           cookie += "x1";
           await assert.rejects(
@@ -179,13 +198,32 @@ export async function checkIdentity(c: PoolClient) {
           await request("join", { ...login, side, next });
         }
         assert.equal(uid, "");
+        const newTab = kind === "email" && side === "client";
+        const callbackTab = newTab ? crypto.randomUUID() : tab;
+        if (newTab) {
+          const original = cookie;
+          cookie += "; " + original.replace(tab, crypto.randomUUID());
+          await assert.rejects(
+            request("callback", code, callbackTab),
+            /expired/,
+          );
+          cookie = original;
+        }
+        cleared.length = 0;
         const result = await request(
           kind === "phone"
             ? "phone-verify"
-            : kind === "email"
+            : kind === "email" && !newTab
               ? "verify"
               : "callback",
           code,
+          callbackTab,
+        );
+        assert.deepEqual(
+          cleared,
+          newTab
+            ? ["bq_intent_" + callbackTab, "bq_intent_" + tab]
+            : ["bq_intent_" + tab],
         );
         assert.equal(result.next, next);
         assert.equal(result.side, side);

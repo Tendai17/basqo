@@ -1,3 +1,4 @@
+import { TabDownload, TabImage } from "./tab";
 import {
   useApp,
   Field,
@@ -298,18 +299,23 @@ const future = (n: number) =>
 function images(photos: string[] = []) {
   return (
     <div className="actions">
-      {photos.map((id, i) => (
-        <img
-          className="qphoto"
-          alt={"Reference " + (i + 1)}
-          key={i}
-          src={
-            id.length === 36
-              ? "/api/reference/" + id
-              : "data:image/jpeg;base64," + id
-          }
-        />
-      ))}
+      {photos.map((id, i) =>
+        id.length === 36 ? (
+          <TabImage
+            className="qphoto"
+            alt={"Reference " + (i + 1)}
+            key={id}
+            path={"reference/" + id}
+          />
+        ) : (
+          <img
+            className="qphoto"
+            alt={"Reference " + (i + 1)}
+            key={i}
+            src={"data:image/jpeg;base64," + id}
+          />
+        ),
+      )}
     </div>
   );
 }
@@ -1243,7 +1249,14 @@ export function QuickJob({ p }: { p: Post }) {
       )}
       {history}
       <div className="actions">
-        {buyer && <a href={"/api/exports/" + p.id}>Download brief</a>}
+        {buyer && (
+          <TabDownload
+            path={"exports/" + p.id}
+            filename={"Basqo-" + p.id + ".pdf"}
+          >
+            Download brief
+          </TabDownload>
+        )}
         <ReportForm subject={p.id} />
       </div>
       {sheet?.id && selected === undefined && (

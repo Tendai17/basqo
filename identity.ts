@@ -1,3 +1,4 @@
+import { intentName, readCookie } from "./tab.ts";
 import { createClient, type Session, type User } from "@supabase/supabase-js";
 import {
   createCipheriv,
@@ -125,16 +126,18 @@ type Intent = {
   signup?: boolean;
   recovery?: boolean;
   resetCode?: string;
+  emailSource?: string;
   email?: string;
 };
 function remember(
+  r: Request,
   res: Response,
   side: Side,
   next: unknown,
   rest: Partial<Intent>,
 ) {
   res.cookie(
-    "bq_intent",
+    intentName(r),
     seal(
       {
         side,
@@ -149,20 +152,38 @@ function remember(
       sameSite: "lax",
       secure: true,
       maxAge: 1200000,
-      path: "/",
+      path: "/api",
     },
   );
 }
 function readIntent(r: Request): Intent | undefined {
-  try {
-    const value = unseal(
-      r.headers.cookie?.match(/(?:^|; )bq_intent=([\w-]+)/)?.[1] || "",
-      "intent",
-    );
-    if (value.expires > Date.now() && sideOf(value.side)) return value;
-  } catch {
-    return;
+  const current = readCookie(r, intentName(r));
+  // Email links may open in a new tab. Only accept a unique pending email
+  // challenge, never another tab's social login, SMS or exchanged reset code.
+  const candidates = current
+    ? [[intentName(r), current]]
+    : r.body?.code && r.path === "/auth/callback"
+      ? (r.headers.cookie ?? "")
+          .split(/;\s*/)
+          .filter((pair) => /^bq_intent_[a-f0-9-]{36}=/.test(pair))
+          .map((pair) => pair.split("="))
+      : [];
+  const valid: Intent[] = [];
+  for (const [name, blob] of candidates) {
+    try {
+      const value: Intent = unseal(blob, "intent");
+      if (
+        value.expires > Date.now() &&
+        sideOf(value.side) &&
+        (current ||
+          (value.email && value.verifier && !value.oauth && !value.resetCode))
+      )
+        valid.push(current ? value : { ...value, emailSource: name });
+    } catch {
+      continue;
+    }
   }
+  return valid.length === 1 ? valid[0] : undefined;
 }
 const opaque = (s: Session, id: string) =>
   seal({ access_token: s.access_token, refresh_token: s.refresh_token }, id);
@@ -202,6 +223,16 @@ export async function authenticate(
 ) {
   const b = r.body,
     intent = readIntent(r);
+  // A successful link exchange in a new tab must also retire the original
+  // email challenge, so it cannot interfere with the next confirmation.
+  function clearIntent() {
+    res.clearCookie(intentName(r), { path: "/api" });
+    if (
+      (resource === "callback" || resource === "reset") &&
+      intent?.emailSource
+    )
+      res.clearCookie(intent.emailSource, { path: "/api" });
+  }
   const linkReset = resource === "reset" && b.fromLink === true;
   const side =
     linkReset ||
@@ -247,7 +278,11 @@ export async function authenticate(
           ? "Wait before requesting another code."
           : "Could not send a text. Check your number and try again later.",
       );
-    remember(res, side, next, { phone, signup, expires: Date.now() + 600000 });
+    remember(r, res, side, next, {
+      phone,
+      signup,
+      expires: Date.now() + 600000,
+    });
     return { sent: true };
   }
   if (resource === "google" || resource === "facebook") {
@@ -268,7 +303,7 @@ export async function authenticate(
       new URL(data.url).origin !== new URL(env.SUPABASE_URL!).origin
     )
       throw new IdentityFailure("This sign-in method is unavailable.");
-    remember(res, side, next, { oauth: resource, verifier: verifier() });
+    remember(r, res, side, next, { oauth: resource, verifier: verifier() });
     return { external: data.url };
   }
   if (resource === "phone-verify") {
@@ -293,7 +328,7 @@ export async function authenticate(
       );
     const code = z.string().min(1).max(1024).parse(b.code);
     if (intent.recovery) {
-      remember(res, side, next, {
+      remember(r, res, side, next, {
         ...intent,
         resetCode: code,
         expires: Math.min(intent.expires, Date.now() + 300000),
@@ -313,10 +348,12 @@ export async function authenticate(
           : b.email,
       )
       .toLowerCase();
+    if (intent?.recovery && (resource === "verify" || resource === "resend"))
+      throw new IdentityFailure("Start a new email confirmation.");
     if (resource === "recover") {
       const { error } = await auth.resetPasswordForEmail(email, { redirectTo });
       deliveryError(error);
-      remember(res, side, next, {
+      remember(r, res, side, next, {
         email,
         verifier: verifier(),
         recovery: true,
@@ -349,7 +386,7 @@ export async function authenticate(
           "Cannot update this password. Request another code.",
         );
       await auth.signOut({ scope: "global" });
-      res.clearCookie("bq_intent", { path: "/" });
+      clearIntent();
       await c.query(
         "delete from sessions where uid in (select id from accounts where auth_subject=$1)",
         [data.user.id],
@@ -371,7 +408,7 @@ export async function authenticate(
         options: { emailRedirectTo: redirectTo },
       });
       deliveryError(error);
-      remember(res, side, intent?.next, { email, verifier: verifier() });
+      remember(r, res, side, intent?.next, { email, verifier: verifier() });
       return { sent: true };
     } else {
       const password = z.string().min(10).max(128).parse(b.password);
@@ -402,7 +439,7 @@ export async function authenticate(
             [signed.id, side],
           );
         if (!session) {
-          remember(res, side, next, { email, verifier: verifier() });
+          remember(r, res, side, next, { email, verifier: verifier() });
           return { sent: true };
         }
       } else if (resource === "login") {
@@ -429,6 +466,7 @@ export async function authenticate(
     sms
       ? !phone || phone !== intent?.phone
       : !email ||
+        (resource === "callback" && intent?.email && email !== intent.email) ||
         (resource === "callback" &&
           intent?.oauth &&
           !user.identities?.some((i) => i.provider === intent.oauth))
@@ -468,7 +506,7 @@ export async function authenticate(
   const registered = account?.marketplace_role || pending?.side;
   if (registered && registered !== side) {
     await auth.signOut({ scope: "local" });
-    res.clearCookie("bq_intent", { path: "/" });
+    clearIntent();
     throw new IdentityFailure(wrongPortal(registered));
   }
   if (!account) {
@@ -492,7 +530,7 @@ export async function authenticate(
     }
   }
   await login(account.id, !!account.role, session);
-  res.clearCookie("bq_intent", { path: "/" });
+  clearIntent();
   return { side, next };
 }
 export async function attachSession(

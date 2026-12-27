@@ -88,3 +88,75 @@ for (const side of ["client", "provider"])
     await expect(page.getByText(email)).toHaveCount(0);
     expect((await (await page.request.get("/api/state")).json()).me).toBeNull();
   });
+
+test("copied links, cloned storage and sign-out stay isolated in one browser", async ({
+  context,
+  page,
+}) => {
+  test.setTimeout(60000);
+  const provider = await context.newPage(),
+    second = await context.newPage();
+  const email = randomUUID() + "@example.org",
+    password = randomUUID();
+  const other = randomUUID() + "@example.org";
+  async function register(p: Page, side: string, name: string) {
+    await p.goto("/signup/" + side);
+    await submit(p, name, password, "Create account");
+    await p.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(p.getByText("Individual", { exact: true })).toBeVisible();
+    await p.goto("/account");
+    await expect(p.getByText(name, { exact: true })).toBeVisible();
+  }
+  const logout = (p: Page) =>
+    p.getByRole("button", { name: "Sign out", exact: true }).click();
+  await register(page, "client", email);
+  await provider.goto(page.url());
+  await expect(provider.getByText(email, { exact: true })).toHaveCount(0);
+  await register(provider, "provider", other);
+  await page.reload();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  // Reproduce sessionStorage cloning, including a duplicated browser tab.
+  const original = await page.evaluate(() =>
+    sessionStorage.getItem("basqo.tab")!,
+  );
+  await second.goto("/");
+  await second.evaluate(
+    (value) => sessionStorage.setItem("basqo.tab", value),
+    original,
+  );
+  await second.goto(page.url());
+  await expect(
+    second.getByRole("link", { name: "Join free" }).first(),
+  ).toBeVisible();
+  expect(
+    await second.evaluate(() => sessionStorage.getItem("basqo.tab")),
+  ).not.toEqual(original);
+  await logout(page);
+  await expect(page.locator(".hero")).toBeVisible();
+  await provider.reload();
+  await expect(provider.getByText(other, { exact: true })).toBeVisible();
+  async function login(p: Page) {
+    await p.goto("/login/client");
+    await submit(p, email, password, "Sign in");
+    await expect(p.getByText("Individual", { exact: true })).toBeVisible();
+    await p.goto("/account");
+    await expect(p.getByText(email, { exact: true })).toBeVisible();
+  }
+  await login(page);
+  await login(second);
+  await logout(page);
+  await expect(page.locator(".hero")).toBeVisible();
+  await second.reload();
+  await expect(second.getByText(email, { exact: true })).toBeVisible();
+  await login(page);
+  await page.getByText("Devices and privacy").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Sign out everywhere" }).click();
+  await expect(page.locator(".hero")).toBeVisible();
+  await second.reload();
+  await expect(
+    second.getByRole("link", { name: "Join free" }).first(),
+  ).toBeVisible();
+  await provider.reload();
+  await expect(provider.getByText(other, { exact: true })).toBeVisible();
+});

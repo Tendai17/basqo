@@ -1,3 +1,4 @@
+import { tab, sessionToken, intentName } from "./tab.ts";
 import { claim, separate } from "./separation.ts";
 import {
   managed,
@@ -50,14 +51,15 @@ const pool = connect(),
 const digest = (s: string) =>
   createHmac("sha256", env.SESSION_KEY!).update(s).digest("hex");
 const token = () => randomBytes(32).toString("hex");
-const sid = (r: Request) =>
-  digest(r.headers.cookie?.match(/(?:^|; )bq=([a-f0-9]{64})/)?.[1] || "");
+const sid = (r: Request) => digest(sessionToken(r) ?? "");
 const cookie = (r: Response, value: string) =>
-  r.cookie("bq", value, {
+  r.cookie("bq_" + tab(r.req), value, {
     httpOnly: true,
     secure: origin.startsWith("https"),
     sameSite: "lax",
-    maxAge: value ? 1209600000 : 0,
+    path: "/api",
+    // The selector lives only for the tab. Discard unreferenced cookies on browser exit.
+    ...(value ? {} : { maxAge: 0 }),
   });
 const text = z.string().trim().min(1).max(160),
   long = text.max(6000).or(z.string().trim().min(1).max(6000)),
@@ -104,6 +106,8 @@ app.use(
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     contentSecurityPolicy: {
       directives: {
+        // Private downloads now fetch signed files instead of navigating to them.
+        "connect-src": ["'self'", ...(live ? [env.SUPABASE_URL!] : [])],
         "img-src": [
           "'self'",
           "data:",
@@ -171,8 +175,17 @@ if (privateStage) {
 }
 app.use(
   "/api",
-  (_r, res, next) => {
+  (r, res, next) => {
     res.set("Cache-Control", "private,no-store");
+    if (
+      (r.method === "POST" || r.headers["x-basqo-tab"] !== undefined) &&
+      !tab(r)
+    ) {
+      res
+        .status(400)
+        .json({ error: "Reload Basqo to start a new tab session." });
+      return;
+    }
     next();
   },
   rateLimit({
@@ -334,7 +347,8 @@ app.use("/api", async (r, res) => {
         ensure(path === "auth/" + resource, "Unknown sign-in method.");
         return authenticate(c, r, res, resource, origin, login);
       }
-      if (resource === "logout") res.clearCookie("bq_intent", { path: "/" });
+      if (resource === "logout")
+        res.clearCookie(intentName(r), { path: "/api" });
       if (resource === "logout") {
         await rows(
           "delete from sessions where id=$1 or ($2 and uid=$3)",
@@ -1835,7 +1849,7 @@ app.use("/api", async (r, res) => {
   };
   try {
     await c.query("begin");
-    if (managed && r.headers.cookie?.includes("bq=")) {
+    if (managed && sessionToken(r)) {
       if (write)
         ensure(
           r.headers.origin === origin && r.headers["x-basqo"] === "1",
@@ -1898,7 +1912,7 @@ app.use("/api", async (r, res) => {
       res.removeHeader("Content-Disposition");
       res.removeHeader("Content-Type");
       res.set("Referrer-Policy", "no-referrer");
-      res.redirect(302, result.url);
+      res.json({ signedUrl: result.url });
       return;
     }
     changes.forEach(signal);

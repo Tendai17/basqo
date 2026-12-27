@@ -1,3 +1,4 @@
+import { prepareTab, tabFetch, subscribe, TabImage, TabDownload } from "./tab";
 import { Separate, Claim } from "./Separate";
 import {
   PublicLayout,
@@ -162,8 +163,8 @@ const cache = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchInterval: 20000 } },
 });
 export async function api(path: string, body?: Data) {
-  const res = await fetch(
-    "/api/" + path,
+  const res = await tabFetch(
+    path,
     body
       ? {
           method: "POST",
@@ -1013,9 +1014,9 @@ export function Summary({ t }: { t: Terms }) {
 }
 function PDF({ id }: { id: string }) {
   return (
-    <a className="more" href={"/api/exports/" + id}>
+    <TabDownload path={"exports/" + id} filename={"Basqo-" + id + ".pdf"}>
       <Download /> Download PDF
-    </a>
+    </TabDownload>
   );
 }
 function Reviews({ uid }: { uid: string }) {
@@ -1403,9 +1404,12 @@ function Chat({ post }: { post: string }) {
           </strong>
           <p>{m.body}</p>
           {m.file && (
-            <a target="_blank" rel="noreferrer" href={"/api/files/" + m.file}>
-              View image
-            </a>
+            <TabDownload
+              path={"files/" + m.file}
+              filename={"Basqo-" + m.file + ".webp"}
+            >
+              Download image
+            </TabDownload>
           )}
           <small>{date(m.created)}</small>
         </div>
@@ -1983,13 +1987,11 @@ function Gallery({
         <div className="mediaGrid">
           {media.map((x) => (
             <figure key={x.id}>
-              <a target="_blank" rel="noreferrer" href={"/api/media/" + x.id}>
-                <img
-                  src={"/api/media/" + x.id}
-                  loading="lazy"
-                  alt={x.bucket.replaceAll("-", " ")}
-                />
-              </a>
+              <TabImage
+                expand
+                path={"media/" + x.id}
+                alt={x.bucket.replaceAll("-", " ")}
+              />
               {edit && (
                 <figcaption>
                   <small>
@@ -2111,17 +2113,22 @@ function Account() {
           <summary>Devices and privacy</summary>
           {s.sessions.map((v, i) => (
             <p key={i}>
-              {v.current ? "This device · " : ""}
+              {v.current ? "This tab · " : ""}
               {v.device} · expires {date(v.expires)}
             </p>
           ))}
           <div className="stack">
-            <Action path="auth/logout" data={{ all: true }} to="/">
+            <Action
+              path="auth/logout"
+              data={{ all: true }}
+              ask="Sign this account out of every tab and device?"
+              to="/"
+            >
               Sign out everywhere
             </Action>
-            <a href="/api/state" download="Basqo-account.json">
+            <TabDownload path="state" filename="Basqo-account.json">
               Download dashboard data
-            </a>
+            </TabDownload>
             <Action
               path="close"
               ask="Deactivate this account and hide its listings? Support is required to restore access."
@@ -2688,24 +2695,14 @@ function App() {
   }, [loc.key]);
   useEffect(() => {
     if (!s?.me) return;
-    const events = new EventSource("/api/events");
-    events.onopen = events.onmessage = () => void cache.invalidateQueries();
-    return () => events.close();
+    return subscribe(() => void cache.invalidateQueries());
   }, [s?.me?.id]);
   useEffect(() => {
-    const reset = (e: StorageEvent) => {
-      if (e.key === "basqo-session") {
-        cache.clear();
-        location.replace("/");
-      }
-    };
     const restore = (e: PageTransitionEvent) => {
       if (e.persisted) location.reload();
     };
-    addEventListener("storage", reset);
     addEventListener("pageshow", restore);
     return () => {
-      removeEventListener("storage", reset);
       removeEventListener("pageshow", restore);
     };
   }, []);
@@ -2746,18 +2743,11 @@ function App() {
         path === "close"
       ) {
         cache.clear();
-        sessionStorage.clear();
-        localStorage.setItem("basqo-session", crypto.randomUUID());
+        sessionStorage.removeItem("testCode");
+        sessionStorage.removeItem("basqo.tab");
         window.location.replace("/");
         return true;
       }
-      if (
-        path === "auth/login" ||
-        path === "auth/verify" ||
-        path === "auth/phone-verify" ||
-        path === "auth/callback"
-      )
-        localStorage.setItem("basqo-session", crypto.randomUUID());
       await cache.invalidateQueries();
       if (to) go(to.replace(":id", result.id));
       return true;
@@ -2850,13 +2840,20 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(
-  <BrowserRouter>
-    <QueryClientProvider client={cache}>
-      <App />
-    </QueryClientProvider>
-  </BrowserRouter>,
-);
+void prepareTab()
+  .then(() =>
+    createRoot(document.getElementById("root")!).render(
+      <BrowserRouter>
+        <QueryClientProvider client={cache}>
+          <App />
+        </QueryClientProvider>
+      </BrowserRouter>,
+    ),
+  )
+  .catch(() => {
+    document.getElementById("root")!.textContent =
+      "Basqo could not start a private tab session. Enable browser storage and reload.";
+  });
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").then((reg) => {
     const check = () => {

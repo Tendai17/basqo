@@ -23,3 +23,13 @@ An auth.users insert provisions public.profiles through a private trigger. Only 
 The one verified email identity linked to a Basqo account was transferred using Supabase Auth Admin's migration method, keeping the original subject. Prior sessions were excluded. Sign in with the existing password. For the pending two-profile owner, [complete the one-time separation](auth-setup.md#account-separation). Client and provider views stay empty for that identity until both verified logins have been assigned. One pending client registration remains unverified on the original project. It has no marketplace membership. Start a fresh client signup and complete verification on the new site. No unverified identity was granted access.
 
 Confirm email delivery, password recovery and all enabled providers with authorized identities before treating these external services as tested. Enable leaked-password protection in the email provider security settings when available on your plan.
+
+## Independent tabs
+
+Open a new tab and paste the address to sign in independently. A client can keep the hiring desk open while a provider responds in another tab. Refreshing retains the current tab's session. **Sign out** ends only that login. **Sign out everywhere** invalidates every Basqo session for the signed-in account. Password resets and account security actions can also invalidate sessions for that account.
+
+Each tab uses a random selector in sessionStorage and sends it in the X-Basqo-Tab header. The matching opaque secret stays in a Secure HttpOnly cookie in HTTPS environments. A selector alone cannot authenticate a request. The server ignores legacy browser-wide login cookies. Existing users need to reload and sign in again after rollout. No database migration or Supabase configuration change is required.
+
+New tabs start signed out. The browser can copy sessionStorage on Duplicate Tab. Web Locks let the new page detect a live owner and start fresh. Use a current browser over HTTPS. Browser session restore may revive an old tab, so explicitly sign out on shared computers. Tab isolation is for convenience within one browser profile. Use distinct browser profiles for people who do not trust each other. Web Push is a browser-level subscription.
+
+Complete OAuth in the original tab. An email link opened in a new tab can finish one unambiguous pending email flow, subject to PKCE verification. For multiple pending emails, use the email code in the corresponding original tab. Private downloads and event streams use the tab-aware fetch helper. Do not put credentials or selectors in links, log output or the shared PWA cache.
