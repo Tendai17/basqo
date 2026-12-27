@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "integration": "tsx tests/integration.ts",
     "browser": "playwright test",
-    "test:migration": "tsx tests/migration.ts"
+    "test:migration": "tsx tests/migration.ts",
+    "test:platform": "node tests/platform.mjs"
   },
   "keywords": [],
   "author": "",

@@ -47,26 +47,8 @@ function unseal(blob: string, purpose: string) {
     Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString(),
   );
 }
-// Only the project's own Auth configuration can select an immediate session.
-// For email links the SDK must keep PKCE enabled.
-async function signupFlow() {
-  try {
-    const response = await fetch(
-      new URL("/auth/v1/settings", env.SUPABASE_URL),
-      {
-        headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
-        signal: AbortSignal.timeout(4000),
-        redirect: "error",
-      },
-    );
-    if (response.ok && (await response.json()).mailer_autoconfirm === true)
-      return "implicit";
-  } catch {
-    // Default to PKCE if the settings endpoint is unavailable.
-  }
-  return "pkce";
-}
-function sdk(verifier = "", flowType: "pkce" | "implicit" = "pkce") {
+// All managed registration and OAuth flows require PKCE.
+function sdk(verifier = "") {
   const values = new Map<string, string>();
   if (verifier) values.set("basqo-code-verifier", verifier);
   const { auth } = createClient(
@@ -74,7 +56,7 @@ function sdk(verifier = "", flowType: "pkce" | "implicit" = "pkce") {
     env.SUPABASE_PUBLISHABLE_KEY!,
     {
       auth: {
-        flowType,
+        flowType: "pkce",
         autoRefreshToken: false,
         persistSession: true,
         detectSessionInUrl: false,
@@ -193,7 +175,6 @@ export async function authenticate(
   );
   const { auth, verifier } = sdk(
     resource === "callback" || linkReset ? intent?.verifier : undefined,
-    resource === "join" ? await signupFlow() : "pkce",
   );
   const redirectTo = origin + "/auth/callback";
   let session: Session | null = null;
@@ -310,6 +291,12 @@ export async function authenticate(
         });
         deliveryError(result.error);
         session = result.data.session;
+        if (session) {
+          await auth.signOut({ scope: "local" });
+          throw new IdentityFailure(
+            "Email verification is required. Contact support.",
+          );
+        }
         // Persist the first selection against the real subject before email
         // confirmation. Obfuscated duplicate sign-ups have no identities.
         const signed = result.data.user;
@@ -439,4 +426,42 @@ export async function checkSession(
   } else if (data.session.refresh_token !== tokens.refresh_token)
     await attachSession(c, id, data.session);
   return true;
+}
+
+export async function changePassword(
+  c: PoolClient,
+  uid: string,
+  email: string,
+  body: unknown,
+) {
+  const { current, password } = z
+    .object({
+      current: z.string().min(1).max(128),
+      password: z.string().min(10).max(128),
+    })
+    .parse(body);
+  const { auth } = sdk();
+  const { data, error } = await auth.signInWithPassword({
+    email,
+    password: current,
+  });
+  if (
+    error ||
+    !data.user?.email_confirmed_at ||
+    !(
+      await c.query(
+        "select 1 from accounts where id=$1 and auth_subject=$2 and active",
+        [uid, data.user.id],
+      )
+    ).rowCount
+  )
+    throw new IdentityFailure("Check your current password.");
+  if ((await auth.updateUser({ password })).error) {
+    await auth.signOut({ scope: "local" });
+    throw new IdentityFailure("Use a different, strong password.");
+  }
+  await auth.signOut({ scope: "global" });
+  await c.query("delete from sessions where uid=$1", [uid]);
+  await c.query("delete from push_devices where uid=$1", [uid]);
+  return { ok: true };
 }

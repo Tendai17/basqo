@@ -6,6 +6,8 @@ Sign in with your own Supabase email and password. This deployment uses a separa
 
 Standalone full-stack marketplace for Zimbabwe. Use Node 24 and run commands from the repository root. Deployment is manual from main.
 
+[Database map](docs/database.md) · [Supabase setup](docs/supabase-setup.md) · [Authentication](docs/authentication.md) · [Storage](docs/storage.md) · [Security](docs/database-security.md) · [Backup and restore](docs/backup-and-restore.md)
+
 ## Services and custom skills
 
 Browse [the catalogue](https://basqo.onrender.com/categories) by category, skill or field of work. The catalogue offers suggestions. Listings and prices come from providers. Enter a skill and select **List a service** or **Post a job** to start with that skill.
@@ -48,6 +50,7 @@ For isolated tests, start another process with TEST_DB=1 PORT=3100 npm run dev a
 ```sh
 npx playwright install chromium
 npm run test:migration
+npm run test:platform
 npm run integration
 npm run browser
 ```
@@ -82,7 +85,7 @@ Use /api/state for the session-scoped dashboard. /api/events provides invalidati
 
 ## Deployment and rollback
 
-See [Supabase and Render operations](docs/auth-setup.md). Keep the prior private schemas and the original BasaBloom service separate. The live database started empty. There is no automatic import of old accounts or private files. Use the read-only inventory in db/legacy-check.ts on an isolated restored snapshot before planning any legacy import. Reconcile identity, account history and agreement ownership before writing records.
+See [Supabase and Render operations](docs/auth-setup.md). Keep the prior private schemas and the original BasaBloom service separate. The verified Basqo account was migrated to the dedicated Supabase project. See [backup and restore](docs/backup-and-restore.md).
 
 ## Staff provisioning
 
@@ -91,8 +94,8 @@ A database operator must confirm identity and choose the minimum role. Enroll a 
 ## Remaining release gates
 
 - No active hosted checkout, escrow, gateway webhooks, refunds or automatic settlement. Fees stay at zero. Paynow requires merchant approval and provider-specific settlement review, callback validation and independent transaction status checks. Zimbabwe was absent from Stripe's supported country list at review. Confirm Connect and payout eligibility separately. Never infer success from a browser return. No gateway sandbox was run. See [Paynow](https://developers.paynow.co.zw/docs/paynow/paynow_api/), [Stripe](https://stripe.com/global) and [Connect](https://docs.stripe.com/connect).
-- In-app notices are active. SMTP requires configuration. Device push is optional with VAPID. Digest preferences, device draft synchronization and optional AI are unavailable. Drafts are server-side. Participant-only JPEG, PNG and WebP images are resized and re-encoded as WebP in private PostgreSQL storage. Monitor database usage. Other file types are disabled. Public media galleries are incomplete.
-- The staff queue supports decisions and listing closure. Full dispute resolution, finance reconciliation, account moderation, category and template tools, retention and complete user exports remain pending. Full automated import, authenticated legacy upgrades, production monitoring and backup exercises are pending.
+- In-app notices are active. SMTP requires configuration. Device push is optional with VAPID. Digest preferences, device draft synchronization and optional AI are unavailable. Drafts are server-side. JPEG, PNG and WebP uploads are re-encoded and retained in private Supabase Storage buckets. Generated PDFs are stored as private versions.
+- The staff queue supports decisions and listing closure. Full dispute resolution, finance reconciliation, account moderation, category and template tools, retention and complete user exports remain pending. Schedule recurring backup exercises and production monitoring.
 - Review name, image and domain rights, local languages, privacy, acceptable use, tax, cross-border processing and Zimbabwean consumer obligations with qualified advisers. Verify accessibility and performance on real hardware. Chromium viewport tests do not verify native iOS Safari or Android installation, push or field performance.
 
 ## Quick Jobs

@@ -13,7 +13,7 @@ export async function checkIdentity(c: PoolClient) {
     SUPABASE_URL: "https://example.invalid",
     SUPABASE_PUBLISHABLE_KEY: "test-placeholder",
   });
-  const { authenticate } = await import("../identity.ts");
+  const { authenticate, changePassword } = await import("../identity.ts");
   let cookie = "",
     uid = "";
   const res = {
@@ -117,6 +117,18 @@ export async function checkIdentity(c: PoolClient) {
         assert.equal(result.side, side);
         assert.ok(uid);
         const account = uid;
+        if (kind === "email") {
+          await changePassword(c, account, user.email, {
+            current: login.password,
+            password: crypto.randomUUID(),
+          });
+          await assert.rejects(
+            changePassword(c, crypto.randomUUID(), user.email, {
+              current: login.password,
+              password: crypto.randomUUID(),
+            }),
+          );
+        }
         uid = "";
         await assert.rejects(request("callback", { code: "fake" }), /expired/);
         await request("google", { side: other });

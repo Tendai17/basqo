@@ -1,0 +1,11 @@
+# Database security
+
+Run [db/verify.sql](../db/verify.sql) as an operator. Row-level security is enabled on all application tables. Anonymous API reads are limited to the three catalogue tables. Authenticated users can also select their own public.profiles row using auth.uid(). Browser roles have no direct write permissions. Dashboard views run with caller privileges and have no browser grants. Keep basqo, basqo_archive and geo outside the Data API exposed schemas.
+
+The PWA calls Express. The basqo_runtime login has no database administration privileges. Backend policies allow shared queries for matching and participant access. Express verifies the managed session, checks Origin and X-Basqo for mutations, binds the authenticated account ID and enforces membership before returning a private row or signing a file. The database checks role immutability and client/provider ownership on posts, availability, offers, orders, candidates and favorites. The three migration backups have no runtime policies.
+
+The trusted server role is a security boundary. RLS does not isolate requests from each other under a shared runtime login. Keep its credential off clients and never accept raw SQL, requester IDs or staff flags from a client. The auth provisioning trigger has a fixed empty search path and copies only a new ID. The file ticket RPC is executable by the Supabase service role only. Review the [bucket rules](storage.md).
+
+Only staff with an independently assigned role and MFA may use staff actions. Reviews and payment reports require an order participant. Skipping another participant's negotiation must fail even if the offer identifier is known. The unique winner index and a locked job row prevent double hires. Events carry an invalidation signal with no private data. Clients refetch their authorized state after reconnect and poll when events are unavailable.
+
+Review Security Advisor after applying migrations. The three owner-only snapshot tables intentionally have no client policies. Check Auth's leaked-password protection separately. Keep private staging behind its existing access gate and credentials in a different schema. Use a separate Supabase project for future hosted test identities.

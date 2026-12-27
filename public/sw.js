@@ -1,4 +1,4 @@
-const version = "basqo-6";
+const version = "basqo-7";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches.open(version).then((c) => c.addAll(["/offline.html", "/192.png"])),

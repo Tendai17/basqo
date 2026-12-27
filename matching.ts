@@ -1,3 +1,4 @@
+import { live } from "./connection.ts";
 import type { PoolClient, Pool } from "pg";
 import { z } from "zod";
 import { evaluate, type Point } from "./src/quick.ts";
@@ -78,7 +79,7 @@ export function engine(c: PoolClient, changes: Set<string>) {
   };
   async function rank(p: Job, provider?: string, override?: string) {
     const people = await rows(
-      `select a.id,a.provider,s.settings,j.point,
+      `select a.id,a.provider,s.settings,j.point,${live ? "basqo.kilometres(j.point,s.settings->'point')" : "null"} as geo_distance,
  (select count(*)::int from orders o where o.provider=a.id and o.status='completed' and o.terms->>'category'=$3) completed,
  (select case when count(*)>=5 then avg(rating)::float end from reviews where subject=a.id) rating,
  array(select o.terms from orders o where o.provider=a.id and o.status not in ('completed','cancelled')) bookings
@@ -114,6 +115,7 @@ export function engine(c: PoolClient, changes: Set<string>) {
           a.point,
           { completed: a.completed, rating: a.rating },
           threshold,
+          a.geo_distance,
         );
         return result ? [{ ...result, provider: a.id as string }] : [];
       })

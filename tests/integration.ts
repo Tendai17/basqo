@@ -81,6 +81,32 @@ for (const run of [c, a, b, other]) {
       schedule: "Day",
     });
 }
+const pixel =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const avatar = await a("media", { bucket: "avatars", image: pixel });
+assert.ok((await c("media/" + avatar.id)).length > 5);
+await c("media", { bucket: "avatars", retire: avatar.id }, 403);
+await c("media", { bucket: "portfolios", image: pixel }, 403);
+await a("media", { bucket: "portfolios", image: "invalid" }, 400);
+const verification = await a("media", {
+  bucket: "verification-documents",
+  image: pixel,
+});
+await c("media/" + verification.id, undefined, 403);
+assert.ok((await a("media/" + verification.id)).length > 5);
+await a("preferences", { chime: true, buzz: false });
+const device = account();
+await device("auth/login", { email: emails[1], password, side: "provider" });
+assert.equal((await device("state")).preferences.chime, true);
+assert.ok(
+  (await device("state")).assets.some(
+    (asset: { id: string }) => asset.id === avatar.id,
+  ),
+);
+await device("auth/logout", {});
+console.log(
+  "Media ownership, private files and preferences across authenticated sessions passed",
+);
 const alternate = account();
 await alternate(
   "auth/login",
@@ -183,6 +209,18 @@ const quick = await a("offers", { ...bid, post: job.id, eta: "10 min" });
 const hire = await c("accept", { post: job.id, id: quick.id, version: 1 });
 await c("orders", { id: hire.id, action: "dispute", body: "Issue" });
 const service = await a("services", { ...terms, kind: "service" });
+const image = await a("media", {
+  bucket: "service-images",
+  post: service.id,
+  image: pixel,
+});
+assert.ok((await account()("media/" + image.id)).length > 5);
+await b(
+  "media",
+  { bucket: "service-images", post: service.id, image: pixel },
+  403,
+);
+await a("media", { bucket: "portfolios", image: pixel });
 const request = {
   id: service.id,
   version: 1,
@@ -460,6 +498,68 @@ try {
       )
     ).rowCount,
     1,
+  );
+  const chosen = winning.id === final.id ? fourth : three;
+  await chosen("messages", {
+    post: quickPost,
+    body: "Location confirmed",
+    image: pixel,
+  });
+  await c("messages", { post: quickPost, body: "Ready to start" });
+  await chosen("orders", { id: result.id, action: "start" });
+  await chosen("orders", {
+    id: result.id,
+    action: "deliver",
+    body: "Complete",
+    image: pixel,
+  });
+  await c("orders", { id: result.id, action: "approve" });
+  await c("reviews", {
+    id: result.id,
+    action: "review",
+    body: "Good service",
+    rating: 5,
+  });
+  assert.equal(
+    (
+      await db.query(
+        "select from public.orders where id=$1 and status='completed'",
+        [result.id],
+      )
+    ).rowCount,
+    1,
+  );
+  assert.equal(
+    (
+      await db.query("select from public.reviews where order_id=$1", [
+        result.id,
+      ])
+    ).rowCount,
+    1,
+  );
+  assert.ok(
+    (await db.query("select from public.messages where post=$1", [quickPost]))
+      .rowCount! >= 4,
+  );
+  assert.ok(
+    (
+      await db.query("select from public.negotiations where post=$1", [
+        quickPost,
+      ])
+    ).rowCount! >= 4,
+  );
+  assert.ok(
+    (
+      await db.query("select from public.matching_events where post=$1", [
+        quickPost,
+      ])
+    ).rowCount! >= 5,
+  );
+  assert.equal(
+    (await secondSession("state")).orders.find(
+      (o: { id: string }) => o.id === result.id,
+    ).status,
+    "completed",
   );
   await one("messages/" + quickPost, undefined, 403);
   assert.ok((await c("exports/" + result.id)).length > 100);

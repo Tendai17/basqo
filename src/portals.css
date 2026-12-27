@@ -315,3 +315,22 @@
     animation: none;
   }
 }
+.mediaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  gap: 12px;
+}
+.mediaGrid figure {
+  margin: 0;
+  min-width: 0;
+}
+.mediaGrid img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 14px;
+}
+.mediaGrid figcaption {
+  display: grid;
+  gap: 6px;
+}

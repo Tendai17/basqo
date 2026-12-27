@@ -5,6 +5,7 @@ import {
   authenticate,
   attachSession,
   checkSession,
+  changePassword,
   IdentityFailure,
 } from "./identity.ts";
 import type { Session } from "@supabase/supabase-js";
@@ -24,7 +25,7 @@ import { z } from "zod";
 import argon from "argon2";
 import { verify } from "otplib";
 
-import sharp from "sharp";
+import { storage, webp, SignedFile, expireTickets } from "./storage.ts";
 import { connect, env, local, live, privateStage } from "./connection.ts";
 import { transition, type Terms } from "./src/shared.ts";
 import { documentPDF } from "./pdf.ts";
@@ -107,6 +108,7 @@ app.use(
           "data:",
           "blob:",
           "https://tile.openstreetmap.org",
+          ...(live ? [env.SUPABASE_URL!] : []),
         ],
         "upgrade-insecure-requests": origin.startsWith("https") ? [] : null,
       },
@@ -120,6 +122,17 @@ app.use(
 app.get("/healthz", (_r, res) => res.send("ok"));
 app.get("/readyz", async (_r, res) => {
   await pool.query("select id,marketplace_role from accounts limit 1");
+  if (live) {
+    const check = await pool.query(
+      "select value->>'project' ref from platform_settings where key='deployment'",
+    );
+    ensure(
+      check.rows[0]?.ref === new URL(env.SUPABASE_URL!).hostname.split(".")[0],
+      "Connection unavailable",
+      503,
+    );
+    res.set("X-Basqo-Project", check.rows[0].ref);
+  }
   res.send("ready");
 });
 // Only Render health checks are public on the separate staging deployment.
@@ -237,6 +250,8 @@ app.use("/api", async (r, res) => {
     changes.add(uid);
   };
   const q = engine(c, changes);
+  const media = storage(c);
+  let committed = false;
   const path = r.path.slice(1),
     [route, resource] = path.split("/"),
     write = r.method === "POST",
@@ -288,6 +303,12 @@ app.use("/api", async (r, res) => {
             : undefined,
       };
     };
+    if (write && path === "auth/password" && managed) {
+      ensure(uid && me.verified, "Please sign in.", 401);
+      const result = await changePassword(c, uid, me.email, b);
+      cookie(res, "");
+      return result;
+    }
     if (write && route === "auth") {
       if (
         uid &&
@@ -403,6 +424,16 @@ app.use("/api", async (r, res) => {
       ensure(me, "Sign in with the second verified account.", 403);
       return claim(c, me, b.pairing, digest);
     }
+    if (!write && route === "media") {
+      const asset = await one(
+        `select m.id from public.media_assets m join accounts a on a.id=m.owner where m.id=$1 and not m.retired and a.active and (m.owner=$2 or (a.provider is not null and m.bucket in ('avatars','company-logos','portfolios')) or (m.bucket='service-images' and exists(select from posts p where p.id=m.post and p.kind='service' and p.owner=a.id and p.status='open')))`,
+        id.parse(resource),
+        uid,
+      );
+      ensure(asset, "Private file.", 403);
+      res.type("image/webp");
+      return media.serve(asset.id);
+    }
     const publicView = await rows(
       `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where a.marketplace_role is not null and (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
       uid,
@@ -416,6 +447,19 @@ app.use("/api", async (r, res) => {
       );
       const base = {
         me: me || null,
+        assets: await rows(
+          `select m.id,m.owner,m.bucket,m.post from public.media_assets m join accounts a on a.id=m.owner where not m.retired and a.active and ((m.owner=$1 and m.bucket in ('avatars','company-logos','portfolios','verification-documents','service-images')) or (a.provider is not null and m.bucket in ('avatars','company-logos','portfolios')) or (m.bucket='service-images' and exists(select from posts p where p.id=m.post and p.kind='service' and p.owner=m.owner and p.status='open'))) order by m.created_at desc`,
+          uid,
+        ),
+        preferences: uid
+          ? await one(
+              "select chime,buzz from public.account_preferences where account=$1",
+              uid,
+            )
+          : null,
+        project: live
+          ? new URL(env.SUPABASE_URL!).hostname.split(".")[0]
+          : undefined,
         local,
         privateStage,
         managed,
@@ -512,6 +556,11 @@ app.use("/api", async (r, res) => {
     };
     if (!write && route === "messages") {
       await member(id.parse(resource));
+      await rows(
+        "insert into public.message_read_receipts(message,reader) select id,$2 from messages where post=$1 and sender<>$2 on conflict do nothing",
+        resource,
+        uid,
+      );
       return rows(
         "select m.*,coalesce(case when p.owner=m.sender then a.client->>'name' else a.provider->>'name' end,a.name) as name,f.id as file from messages m join accounts a on a.id=m.sender join posts p on p.id=m.post left join files f on f.message=m.id where m.post=$1 order by m.created",
         resource,
@@ -519,17 +568,17 @@ app.use("/api", async (r, res) => {
     }
     if (!write && route === "files") {
       const file = await one(
-        "select post,data from files join messages on messages.id=files.message where files.id=$1",
+        "select post,data,asset from files join messages on messages.id=files.message where files.id=$1",
         id.parse(resource),
       );
       ensure(file, "Missing file.", 404);
       await member(file.post);
       res.type("image/webp");
-      return file.data;
+      return file.asset ? media.serve(file.asset) : file.data;
     }
     if (!write && route === "reference") {
       const file = await one(
-        "select post,data from references_media where id=$1",
+        "select post,data,asset from references_media where id=$1",
         id.parse(resource),
       );
       ensure(
@@ -541,7 +590,7 @@ app.use("/api", async (r, res) => {
         403,
       );
       res.type("image/webp");
-      return file.data;
+      return file.asset ? media.serve(file.asset) : file.data;
     }
     if (!write && route === "exports") {
       const doc = await one(
@@ -571,13 +620,39 @@ app.use("/api", async (r, res) => {
         item.provider || item.target,
       );
       res.type("application/pdf").attachment("Basqo-" + resource + ".pdf");
-      return documentPDF(
+      const version_key = digest(
+        JSON.stringify([resource, item, names.map((x) => x.name).sort()]),
+      );
+      await rows(
+        "select pg_advisory_xact_lock(hashtext($1))",
+        uid + version_key,
+      );
+      const previous = await one(
+        "select id from public.media_assets where owner=$1 and version_key=$2",
+        uid,
+        version_key,
+      );
+      if (previous) return media.serve(previous.id);
+      const pdf = await documentPDF(
         doc ? "Agreement" : quote ? "Quote" : "Project brief",
         item,
         names.map((x) => x.name),
         origin +
           (doc ? "/orders/" + resource : "/jobs/" + (quote?.post || resource)),
       );
+      if (privateStage) return pdf;
+      const record = await media.save(
+        uid,
+        "generated-documents",
+        Buffer.from(pdf),
+        {
+          post: item.post || item.id,
+          order_id: doc?.id,
+          offer: quote?.id,
+          version_key,
+        },
+      );
+      return media.serve(record);
     }
     if (!write && path === "staff") {
       ensure(me.role, "Staff MFA required.", 403);
@@ -621,6 +696,87 @@ app.use("/api", async (r, res) => {
     )
       throw new Failure("Account type is permanent.", 403);
 
+    if (path === "preferences") {
+      const prefs = z
+        .object({ chime: z.boolean(), buzz: z.boolean() })
+        .parse(b);
+      await rows(
+        "insert into public.account_preferences(account,chime,buzz) values($1,$2,$3) on conflict(account) do update set chime=excluded.chime,buzz=excluded.buzz,updated_at=now()",
+        uid,
+        prefs.chime,
+        prefs.buzz,
+      );
+      changes.add(uid);
+      return {};
+    }
+    if (path === "media") {
+      const bucket = z
+        .enum([
+          "avatars",
+          "company-logos",
+          "portfolios",
+          "service-images",
+          "verification-documents",
+        ])
+        .parse(b.bucket);
+      ensure(
+        me.verified && me[me.marketplace_role],
+        "Complete your profile before uploading.",
+        403,
+      );
+      if (bucket === "portfolios" || bucket === "service-images")
+        requireRole("provider");
+      if (bucket === "company-logos")
+        ensure(
+          me[me.marketplace_role].type === "Firm",
+          "Business profile required.",
+          403,
+        );
+      const post = bucket === "service-images" ? id.parse(b.post) : undefined;
+      if (post)
+        ensure(
+          await one(
+            "select id from posts where owner=$1 and id=$2 and kind='service'",
+            uid,
+            post,
+          ),
+          "Only the service owner can upload images.",
+          403,
+        );
+      await rows("select id from accounts where id=$1 for update", uid);
+      if (b.retire) {
+        ensure(
+          await one(
+            "update public.media_assets set retired=true where id=$1 and owner=$2 and bucket=$3 and not retired returning id",
+            id.parse(b.retire),
+            uid,
+            bucket,
+          ),
+          "File unavailable.",
+          403,
+        );
+        changes.add(uid);
+        return {};
+      }
+      if (bucket === "avatars" || bucket === "company-logos")
+        await rows(
+          "update public.media_assets set retired=true where owner=$1 and bucket=$2 and not retired",
+          uid,
+          bucket,
+        );
+      ensure(
+        !(await one(
+          "select id from public.media_assets where owner=$1 and bucket=$2 and post is not distinct from $3 and not retired offset 11",
+          uid,
+          bucket,
+          post,
+        )),
+        "Remove a photo before adding another.",
+      );
+      const file = await media.save(uid, bucket, await webp(b.image), { post });
+      changes.add(uid);
+      return { id: file };
+    }
     if (route === "profile") {
       ensure(me.verified, "Verify your account before setup.", 403);
       const side = sideOf(resource);
@@ -960,20 +1116,13 @@ app.use("/api", async (r, res) => {
             continue;
           }
           ensure(local || live, "Uploads are disabled on this site.");
-          const img = sharp(Buffer.from(photo, "base64"), {
-            limitInputPixels: 16000000,
+          const asset = await media.save(uid, "job-images", await webp(photo), {
+            post: post.id,
           });
-          ensure(
-            ["jpeg", "png", "webp"].includes((await img.metadata()).format),
-            "Use JPEG, PNG or WebP.",
-          );
           const file = await one(
-            "insert into references_media(post,data) values($1,$2) returning id",
+            "insert into references_media(post,asset) values($1,$2) returning id",
             post.id,
-            await img
-              .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
-              .webp()
-              .toBuffer(),
+            asset,
           );
           photos.push(file.id);
         }
@@ -1119,6 +1268,11 @@ app.use("/api", async (r, res) => {
           b.target,
         ),
         "Provider unavailable.",
+      );
+      await rows(
+        "insert into public.job_invitations(post,provider) values($1,$2) on conflict do nothing",
+        p.id,
+        b.target,
       );
       await notify(b.target, "You were invited to propose", "/jobs/" + p.id);
       return {};
@@ -1554,26 +1708,20 @@ app.use("/api", async (r, res) => {
           )),
           "Attachment limit reached.",
         );
-        const img = sharp(
-          Buffer.from(z.string().max(2700000).parse(b.image), "base64"),
-          { limitInputPixels: 16000000 },
-        );
-        ensure(
-          ["jpeg", "png", "webp"].includes((await img.metadata()).format),
-          "Use JPEG, PNG or WebP.",
-        );
+        const bucket =
+          kind === "deliver"
+            ? "delivery-files"
+            : kind === "dispute"
+              ? "dispute-evidence"
+              : "message-attachments";
+        const asset = await media.save(uid, bucket, await webp(b.image), {
+          post,
+          message: m.id,
+        });
         await rows(
-          "insert into files values(default,$1,$2)",
+          "insert into files(message,asset) values($1,$2)",
           m.id,
-          await img
-            .resize({
-              width: 1600,
-              height: 1600,
-              fit: "inside",
-              withoutEnlargement: true,
-            })
-            .webp()
-            .toBuffer(),
+          asset,
         );
       }
     };
@@ -1729,6 +1877,14 @@ app.use("/api", async (r, res) => {
         );
     }
     await c.query("commit");
+    committed = true;
+    if (result instanceof SignedFile) {
+      res.removeHeader("Content-Disposition");
+      res.removeHeader("Content-Type");
+      res.set("Referrer-Policy", "no-referrer");
+      res.redirect(302, result.url);
+      return;
+    }
     changes.forEach(signal);
     if (
       write &&
@@ -1747,6 +1903,7 @@ app.use("/api", async (r, res) => {
     res.send(result);
   } catch (e) {
     await c.query("rollback");
+    if (!committed) await media.abort();
     if (e instanceof IdentityFailure) throw new Failure(e.message, 403);
     throw e;
   } finally {
@@ -1770,6 +1927,17 @@ app.use((_r, res) => res.status(404).send("Page not found"));
 const errors: express.ErrorRequestHandler = (e, _r, res, _next) => {
   if (env.TEST_DB === "1" && !(e instanceof Failure || e instanceof z.ZodError))
     console.error(e.code, e.name, e.stack?.split("\n")[1]);
+  if (
+    /^(08|57P|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)/.test(e.code || "") ||
+    /connection terminated|connection timeout|fetch failed/i.test(
+      e.message || "",
+    )
+  ) {
+    res
+      .status(503)
+      .json({ error: "Supabase is unavailable. Reconnect and retry." });
+    return;
+  }
   const invalid = e instanceof z.ZodError;
   res
     .status(
@@ -1818,7 +1986,13 @@ try {
       role.rows[0].namespace !== "basqo"
     )
       throw Error("Unexpected live database");
+    const boot = await pool.query(
+      "select value->>'project' ref from platform_settings where key='deployment'",
+    );
+    if (boot.rows[0]?.ref !== new URL(env.SUPABASE_URL!).hostname.split(".")[0])
+      throw Error("Unexpected live database");
     await pool.query("select auth_subject from accounts limit 1");
+    await pool.query("select id from public.media_assets limit 1");
   }
 } catch (error) {
   const code = (error as { code?: string }).code;
@@ -1833,6 +2007,14 @@ try {
   console.error(category, code?.match(/^[A-Z0-9_]+$/)?.[0] || "");
   process.exit(1);
 }
+if (live)
+  setInterval(
+    () =>
+      void expireTickets().catch(() =>
+        console.error("Storage maintenance unavailable"),
+      ),
+    60000,
+  ).unref();
 if (pushKey)
   setInterval(
     () =>

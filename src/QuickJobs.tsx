@@ -1285,8 +1285,8 @@ export function LiveNotices() {
       !latest.seen &&
       seen.current !== latest.id
     ) {
-      if (localStorage["buzz" + me.id] === "yes") navigator.vibrate?.(120);
-      if (localStorage["chime" + me.id] === "yes") chime();
+      if (s.preferences?.buzz) navigator.vibrate?.(120);
+      if (s.preferences?.chime) chime();
     }
     seen.current = latest?.id || "";
   }, [s]);
@@ -1346,9 +1346,16 @@ export function AlertSettings() {
         <label className="qday" key={k}>
           <input
             type="checkbox"
-            defaultChecked={localStorage[k + s.me!.id] === "yes"}
+            checked={
+              k === "chime" ? !!s.preferences?.chime : !!s.preferences?.buzz
+            }
             onChange={(e) => {
-              localStorage[k + s.me!.id] = e.target.checked ? "yes" : "no";
+              void act("preferences", {
+                chime: false,
+                buzz: false,
+                ...s.preferences,
+                [k]: e.target.checked,
+              });
               if (e.target.checked && k === "chime") chime();
             }}
           />

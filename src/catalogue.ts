@@ -137,7 +137,7 @@ export const fold = (s: string) =>
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .replace(/[-‐‑–]/g, " ");
-const aliases = new Map<string, string>();
+export const aliases = new Map<string, string>();
 for (const [label, ...others] of [
   ["Search engine optimisation", "SEO", "Search engine optimization"],
   ["CV writing", "Resume writing", "CVs"],

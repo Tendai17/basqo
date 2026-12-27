@@ -139,6 +139,7 @@ export function evaluate(
   location: Point | undefined,
   history: { completed: number; rating: number | null },
   threshold = 65,
+  preciseDistance?: number | null,
 ) {
   const requested = skillList(t.skills || t.category).map(key);
   const offered = skillList([p.skills, p.services, p.title].join(",")).map(key);
@@ -207,7 +208,7 @@ export function evaluate(
         (service.length === 1 ? areas[service[0]] : undefined);
     const radius = Math.min(t.radius || 25, settings.radius);
     if (origin && base) {
-      const d = distance(origin, base);
+      const d = preciseDistance ?? distance(origin, base);
       if (d > radius) return;
       km = d < 1 ? null : Math.round(d);
       signals.push([20, 1 - (0.65 * d) / radius]);

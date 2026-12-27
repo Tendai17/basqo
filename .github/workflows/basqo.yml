@@ -20,5 +20,6 @@ jobs:
       - run: |
           TEST_DB=1 PORT=3100 npm run dev &
           curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://localhost:3100/readyz
+          npm run test:migration && npm run test:platform
           npm run integration
           npm run browser

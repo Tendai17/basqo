@@ -101,6 +101,8 @@ type Person = {
   available: string;
 };
 type State = {
+  assets: { id: string; owner: string; bucket: string; post: string | null }[];
+  preferences?: { chime: boolean; buzz: boolean };
   changed: { title: string; id: string; version: number }[];
   candidates: Candidate[];
   searches: { post: string; point?: Point; watch: boolean }[];
@@ -1104,6 +1106,11 @@ function Listing({ p }: { p: Post }) {
           {quick && <Timer expires={p.expires} />}
           {service && (
             <>
+              <Gallery
+                owner={p.owner}
+                post={p.id}
+                edit={own && !s.privateStage}
+              />
               <Link to={"/people/" + p.owner}>View provider profile</Link>
               <Reviews uid={p.owner} />
             </>
@@ -1327,11 +1334,17 @@ function Listing({ p }: { p: Post }) {
     </Page>
   );
 }
-function Attachment({ set }: { set: (v: string) => void }) {
+function Attachment({
+  set,
+  required = false,
+}: {
+  set: (v: string) => void;
+  required?: boolean;
+}) {
   const { s } = useApp();
   return s.local || s.managed ? (
     <label>
-      Optional image · up to 2 MB
+      {required ? "Image" : "Optional image"} · up to 2 MB
       <input
         type="file"
         accept="image/png,image/jpeg,image/webp"
@@ -1432,7 +1445,7 @@ function Workspace({ o }: { o: State["orders"][number] }) {
           submit={(v) => act("orders", { id, action: k, ...v, image })}
         >
           <Field name="body" type="area" label="Details" />
-          {k === "deliver" && <Attachment set={set} />}
+          {(k === "deliver" || k === "dispute") && <Attachment set={set} />}
         </Form>
       </details>
     );
@@ -1928,13 +1941,133 @@ function Dashboard({ work }: { work: boolean }) {
     </Page>
   );
 }
+function Gallery({
+  owner,
+  post,
+  edit = false,
+}: {
+  owner: string;
+  post?: string;
+  edit?: boolean;
+}) {
+  const { s, act, busy } = useApp();
+  const [image, set] = useState(""),
+    [reset, clear] = useState(0);
+  const options = post
+    ? [["service-images", "Service photo"]]
+    : [
+        ["avatars", "Profile picture"],
+        ...(s.me?.[s.me.marketplace_role]?.type === "Firm"
+          ? [["company-logos", "Company logo"]]
+          : []),
+        ...(s.me?.marketplace_role === "provider"
+          ? [["portfolios", "Portfolio photo"]]
+          : []),
+        ["verification-documents", "Private verification image"],
+      ];
+  const media = s.assets.filter(
+    (x) =>
+      x.owner === owner &&
+      (post
+        ? x.post === post && x.bucket === "service-images"
+        : !x.post && (edit || x.bucket !== "verification-documents")),
+  );
+  if (!edit && !media.length) return null;
+  return (
+    <section className="stack">
+      {edit && <h3>{post ? "Service photos" : "Profile photos and files"}</h3>}
+      {!!media.length && (
+        <div className="mediaGrid">
+          {media.map((x) => (
+            <figure key={x.id}>
+              <a target="_blank" rel="noreferrer" href={"/api/media/" + x.id}>
+                <img
+                  src={"/api/media/" + x.id}
+                  loading="lazy"
+                  alt={x.bucket.replaceAll("-", " ")}
+                />
+              </a>
+              {edit && (
+                <figcaption>
+                  <small>
+                    {x.bucket === "verification-documents"
+                      ? "Private"
+                      : x.bucket.replaceAll("-", " ")}
+                  </small>
+                  <Action
+                    path="media"
+                    ask="Remove this image from your profile or listing?"
+                    data={{ retire: x.id, bucket: x.bucket, post }}
+                  >
+                    Remove
+                  </Action>
+                </figcaption>
+              )}
+            </figure>
+          ))}
+        </div>
+      )}
+      {edit && (
+        <form
+          className="stack"
+          key={reset}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const bucket = new FormData(e.currentTarget).get("bucket");
+            if (image && (await act("media", { bucket, image, post }))) {
+              set("");
+              clear((x) => x + 1);
+            }
+          }}
+        >
+          <label>
+            Upload to
+            <select name="bucket">
+              {options.map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small>
+            {post
+              ? "Visible on your published listing."
+              : s.me?.provider
+                ? "Profile and portfolio photos are public. Verification images are private."
+                : "Only you can view these files."}
+          </small>
+          <Attachment set={set} required />
+          <button className="btn" disabled={!image || busy}>
+            Upload image
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
 function Account() {
-  const { s } = useApp(),
+  const { s, act } = useApp(),
     me = s.me!;
   return (
     <Page title={me[me.marketplace_role]?.name || me.name} sub={me.email}>
       {!me[me.marketplace_role] && me.verified && <Claim />}
       <AlertSettings />
+      {me[me.marketplace_role] && !s.privateStage && (
+        <div className="card stack">
+          <Gallery owner={me.id} edit />
+        </div>
+      )}
+      {s.managed && (
+        <details className="card">
+          <summary>Change password</summary>
+          <p>Changing your password signs you out on all devices.</p>
+          <Form label="Change password" submit={(v) => act("auth/password", v)}>
+            <Field name="current" type="password" label="Current password" />
+            <Field name="password" type="password" label="New password" />
+          </Form>
+        </details>
+      )}
       <div className="card stack">
         {!me.verified ? (
           <A to="/verify">Confirm your account</A>
@@ -2292,6 +2425,7 @@ function Screen() {
           <div className="grid">
             {people.map(({ id, name, provider: p, available }) => (
               <div className="card stack" key={id}>
+                <Gallery owner={id} />
                 <span className="bubble">{name.slice(0, 2).toUpperCase()}</span>
                 <Link to={"/people/" + id}>
                   <h3>{name}</h3>
@@ -2532,7 +2666,12 @@ function App() {
     go = useNavigate(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const { data: s, refetch } = useQuery<State>({
+  const {
+    data: s,
+    refetch,
+    isError,
+    isFetching,
+  } = useQuery<State>({
     queryKey: ["state"],
     queryFn: () => api("state"),
   });
@@ -2594,7 +2733,11 @@ function App() {
         sessionStorage.removeItem("testCode");
         cache.removeQueries({ predicate: (q) => q.queryKey[0] !== "state" });
       }
-      if (path === "auth/logout" || path === "close") {
+      if (
+        path === "auth/logout" ||
+        path === "auth/password" ||
+        path === "close"
+      ) {
         cache.clear();
         sessionStorage.clear();
         localStorage.setItem("basqo-session", crypto.randomUUID());
@@ -2664,13 +2807,23 @@ function App() {
         )}
         {s ? (
           <C.Provider value={{ s, act, busy, error }}>
+            {isError && (
+              <div role="alert" className="card between">
+                Connection interrupted. Showing the last update.
+                <button disabled={isFetching} onClick={() => void refetch()}>
+                  Retry
+                </button>
+              </div>
+            )}
             {me?.marketplace_role && <LiveNotices key={me.id} />}
             <Screen key={loc.key} />
           </C.Provider>
         ) : (
           <Empty>
             <div className="qload" />
-            Connecting to Basqo…{" "}
+            {isError
+              ? "Unable to connect to Basqo. Check your connection and retry."
+              : "Connecting to Basqo…"}{" "}
             <button onClick={() => void refetch()}>Retry</button>
           </Empty>
         )}

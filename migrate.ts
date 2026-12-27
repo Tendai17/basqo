@@ -27,4 +27,26 @@ if (
       ) +
       "\nCOMMIT;",
   );
+if (process.env.LOCAL_DB)
+  await pool.query(
+    "alter table basqo.accounts add column if not exists auth_subject uuid",
+  );
+if (
+  !(await pool.query("select to_regclass('public.media_assets') as present"))
+    .rows[0].present
+) {
+  for (const file of [
+    "20261227070531_marketplace_dashboard.sql",
+    "20261227071036_skill_catalogue.sql",
+  ])
+    await pool.query(
+      "BEGIN;\n" +
+        readFileSync("supabase/migrations/" + file, "utf8") +
+        "\nCOMMIT;",
+    );
+}
+if (process.env.LOCAL_DB)
+  await pool.query(
+    "create table if not exists basqo.fixture_storage(id uuid primary key references public.media_assets,data bytea not null)",
+  );
 await pool.end();

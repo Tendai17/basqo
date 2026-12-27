@@ -153,3 +153,36 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
   await a.close();
   await b.close();
 });
+test("Account photos and notification settings persist after reload", async ({
+  page,
+  context,
+}) => {
+  await setup(context, true);
+  await page.goto("/account");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "avatar.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+  await page.getByRole("button", { name: "Upload image" }).click();
+  const photo = page.locator(".mediaGrid img");
+  await expect(photo).toBeVisible();
+  await page.getByText("Notification preferences", { exact: true }).click();
+  await page.getByText("Vibration", { exact: true }).click();
+  await expect(page.getByLabel("Vibration")).toBeChecked();
+  await page.reload();
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() => photo.evaluate((n) => (n as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await page.getByText("Notification preferences", { exact: true }).click();
+  await expect(page.getByLabel("Vibration")).toBeChecked();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(photo).toHaveCount(0);
+});
