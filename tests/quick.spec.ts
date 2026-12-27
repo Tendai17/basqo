@@ -22,6 +22,7 @@ async function setup(page: Page, provider: boolean) {
     return res.json();
   };
   const { code } = await call("auth/join", {
+    confirmed: true,
     name: "Tester",
     side: provider ? "provider" : "client",
     email: randomUUID() + "@example.org",

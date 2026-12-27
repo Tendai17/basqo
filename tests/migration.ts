@@ -4,7 +4,7 @@ import { checkIdentity } from "./auth-flow.ts";
 import { Pool } from "pg";
 import { readFileSync } from "node:fs";
 import { strict as assert } from "node:assert";
-import { claim, separate } from "../separation.ts";
+import { claim, separate } from "./legacy-separation.ts";
 const pool = new Pool({
   user: "postgres",
   host: "127.0.0.1",
@@ -137,6 +137,11 @@ try {
       ]);
     }
   }
+  await c.query("reset role");
+  await c.query(
+    sql("supabase/migrations/20261227141213_exclusive_portals.sql"),
+  );
+  await c.query("set local role migration_trial_runtime");
   await checkIdentity(c);
   console.log(
     "Migration passed under restricted runtime permissions for both owner choices, backup isolation, verified identities, replay denial and job ownership",

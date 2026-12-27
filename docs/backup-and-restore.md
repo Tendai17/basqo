@@ -1,6 +1,14 @@
 # Backup and restore
 
-The source project dqrslpbsbtnfjoaneewz remains intact. The restricted basqo_archive.marketplace snapshot holds the reviewed Basqo account, separated profile data, listing and availability at transfer time. It excludes credentials and sessions. The original Supabase Auth project retains the original identity. The destination retains three owner-only snapshots from the separation migration. These targeted snapshots do not replace regular full backups.
+## Phase 4.1 recovery
+
+The production reset was scoped to the two reviewed marketplace accounts in the dedicated Basqo project. The earlier source project was untouched. Its historical migration scripts must not be replayed. The previous dual-profile workflow has been retired.
+
+The restricted recovery schema holds an encrypted snapshot of the pre-reset marketplace rows, the two Auth migration records and linked identity metadata, the object metadata and the original avatar bytes. The key is held separately in project Vault. Only a trusted project owner may perform recovery. Keep both the archive and Vault outside browser access and preserve them together in infrastructure backups. This is a project-local rollback copy. It does not protect against loss of the entire project.
+
+A pre-deletion rehearsal loaded decrypted rows into temporary tables with the original column types. Counts and contents matched the locked originals. The recovered avatar passed byte length and SHA-256 checks. No Auth users were recreated and no sessions were backed up.
+
+For an authorized recovery, restore first to an isolated instance with the pre-reset schema. Verify the checksums and recreate email identities through the supported Auth Admin migration interface, preserving UUIDs and verification state. Confirm the generated profile links. Import marketplace rows in foreign key order and restore the avatar through the Storage API. Validate access controls, object bytes, states and ownership. Never replay login sessions or expired pairing proofs. Reconcile changed identities and any dual membership before applying the exclusive portals migration. A full production failover was not performed.
 
 ## Before a future migration
 

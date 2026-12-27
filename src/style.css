@@ -611,6 +611,7 @@ details {
     padding: 8px 12px;
     min-height: 40px;
   }
+  body:has(.choices:not(.inlineChoices)) .market .mobileNav,
   body:has(.loginPanel) .market .mobileNav {
     display: none;
   }
@@ -1138,4 +1139,31 @@ span.skillChip {
   .skillChip {
     min-height: 40px;
   }
+}
+
+.portalConfirm {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: #f5f3ff;
+  border: 1px solid #e2dcff;
+  border-radius: 14px;
+}
+.portalConfirm p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.portalConfirm label {
+  cursor: pointer;
+  line-height: 1.4;
+}
+.portalConfirm input {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  accent-color: var(--vio);
+}
+.loginPanel button:disabled {
+  cursor: not-allowed;
 }

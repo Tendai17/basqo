@@ -15,7 +15,7 @@ const db = new Client({ ...cfg, database });
 await db.connect();
 try {
   await db.query(
-    "begin;create role authenticated;create role anon;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,created_at timestamptz);create function auth.uid() returns uuid language sql as $$select null::uuid$$; create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit int,allowed_mime_types text[]);",
+    "begin;create role authenticated;create role anon;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,created_at timestamptz,email text,phone text,phone_confirmed_at timestamptz,email_confirmed_at timestamptz);create function auth.uid() returns uuid language sql as $$select null::uuid$$; create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit int,allowed_mime_types text[]);",
   );
   for (const f of [
     "db/001.sql",
@@ -30,7 +30,7 @@ try {
     console.log(f);
     if (f.endsWith("marketplace_roles.sql")) {
       await db.query(`insert into auth.users(id) values(gen_random_uuid());
- insert into basqo.accounts(email,auth_subject,name,verified,client,provider) select 'fixture@example.org',id,'Owner',true,'{}','{}' from auth.users;
+ insert into basqo.accounts(email,auth_subject,name,verified,client,provider) select 'fixture@example.org',id,'Owner',true,'{}',null from auth.users;
  insert into basqo.posts(owner,kind,terms,status) select id,'standard','{}','open' from basqo.accounts;`);
     }
     const sql = readFileSync(f, "utf8")
@@ -45,7 +45,7 @@ try {
   assert.equal((await db.query("select * from public.jobs")).rowCount, 1);
   assert.equal(
     (await db.query("select * from basqo.profile_separations")).rowCount,
-    1,
+    0,
   );
   assert.equal(
     (await db.query("select from storage.buckets where not public")).rowCount,
@@ -67,8 +67,8 @@ try {
       [side],
     );
   }
-  await db.query(`insert into posts(owner,kind,terms,status) select id,'standard','{}','open' from accounts where marketplace_role='client';
- insert into public.account_preferences(account) select id from accounts where marketplace_role is not null;`);
+  await db.query(`insert into posts(owner,kind,terms,status) select id,'standard','{}','open' from accounts where marketplace_role='client' and name='test';
+ insert into public.account_preferences(account) select id from accounts where name='test';`);
   assert.equal(
     (await db.query("select from public.activity_history")).rowCount,
     2,
@@ -88,6 +88,51 @@ try {
       ).rowCount,
       count,
     );
+  await db.query("reset role");
+  for (const [i, side] of ["client", "provider"].entries()) {
+    const result = await db.query(
+      "select user_id from public." +
+        side +
+        "_profiles where user_id=$1 and profile is not null",
+      [users[i].id],
+    );
+    assert.equal(result.rowCount, 1);
+    assert.equal(
+      (await db.query("select id from auth.users where id=$1", [users[i].id]))
+        .rowCount,
+      1,
+    );
+  }
+  await db.query("update auth.users set phone='263770000001' where id=$1", [
+    users[0].id,
+  ]);
+  assert.equal(
+    (
+      await db.query("select phone from basqo.accounts where auth_subject=$1", [
+        users[0].id,
+      ])
+    ).rows[0].phone,
+    null,
+  );
+  await db.query("update auth.users set phone_confirmed_at=now() where id=$1", [
+    users[0].id,
+  ]);
+  assert.equal(
+    (
+      await db.query("select phone from basqo.accounts where auth_subject=$1", [
+        users[0].id,
+      ])
+    ).rows[0].phone,
+    "+263770000001",
+  );
+  assert.equal(
+    (
+      await db.query(
+        "select has_column_privilege('basqo_runtime','basqo.accounts','marketplace_role','update') allowed",
+      )
+    ).rows[0].allowed,
+    false,
+  );
   await db.query("set local role authenticated");
   assert.equal((await db.query("select * from public.profiles")).rowCount, 0);
   assert.equal(

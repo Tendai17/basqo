@@ -30,6 +30,10 @@ test("join and publish", async ({ page }) => {
     password: crypto.randomUUID(),
   }))
     await page.locator("[name=" + name + "]").fill(v);
+  await expect(
+    page.getByRole("button", { name: "Create account" }),
+  ).toBeDisabled();
+  await page.getByRole("checkbox", { name: /I confirm/ }).check();
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await page.getByText("Individual", { exact: true }).click();

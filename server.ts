@@ -1,5 +1,4 @@
 import { tab, sessionToken, intentName } from "./tab.ts";
-import { claim, separate } from "./separation.ts";
 import {
   managed,
   providers,
@@ -17,7 +16,12 @@ import {
   draft,
   skillsField,
 } from "./profiles.ts";
-import { sideOf, wrongPortal } from "./src/shared.ts";
+import {
+  confirmNotice,
+  duplicateNotice,
+  sideOf,
+  wrongPortal,
+} from "./src/shared.ts";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -329,6 +333,17 @@ app.use("/api", async (r, res) => {
             : undefined,
       };
     };
+    if (
+      write &&
+      [
+        "marketplace_role",
+        "marketplaceRole",
+        "role",
+        "preferred_portal",
+        "auth_subject",
+      ].some((k) => k in Object(b))
+    )
+      throw new Failure("Account type is permanent.", 403);
     if (write && path === "auth/password" && managed) {
       ensure(uid && me.verified, "Please sign in.", 401);
       ensure(me.email, "Password changes require an email account.", 403);
@@ -388,7 +403,13 @@ app.use("/api", async (r, res) => {
       }
       if (resource === "resend" && uid && !me.verified)
         return sendCode(uid, me.email, "verify");
-      const email = z.email().max(254).parse(b.email).toLowerCase();
+      const email = z
+        .string()
+        .trim()
+        .max(254)
+        .pipe(z.email())
+        .parse(b.email)
+        .toLowerCase();
       if (privateStage) {
         ensure(
           email.endsWith("@example.org"),
@@ -410,13 +431,15 @@ app.use("/api", async (r, res) => {
       const pass = z.string().min(10).max(128).parse(b.password);
       if (resource === "join") {
         const side = z.enum(["client", "provider"]).parse(b.side);
+        ensure(b.confirmed === true, confirmNotice, 400);
         const user = await one(
-          "insert into accounts(name,email,hash,marketplace_role,preferred_portal) values($1,$2,$3,$4,$4) returning id",
+          "insert into accounts(name,email,hash,marketplace_role,preferred_portal) values($1,$2,$3,$4,$4) on conflict do nothing returning id",
           text.parse(b.name ?? "Basqo member"),
           email,
           await argon.hash(pass),
           side,
         );
+        ensure(user, duplicateNotice, 409);
         await login(user.id);
         return sendCode(user.id, email, "verify");
       }
@@ -441,19 +464,11 @@ app.use("/api", async (r, res) => {
         );
       return login(account.id, !!account.role);
     }
-    if (me && !me.marketplace_role) {
-      if (write && path === "separate")
-        return separate(c, me, b, token, digest);
-      ensure(
-        !write && path === "state",
-        "Complete account separation first.",
-        403,
-      );
-    }
-    if (write && path === "claim") {
-      ensure(me, "Sign in with the second verified account.", 403);
-      return claim(c, me, b.pairing, digest);
-    }
+    if (
+      write &&
+      ["separate", "claim", "role", "switch", "portal"].includes(route)
+    )
+      throw new Failure("Account type is permanent.", 403);
     if (!write && route === "media") {
       const asset = await one(
         `select m.id from public.media_assets m join accounts a on a.id=m.owner where m.id=$1 and not m.retired and a.active and (m.owner=$2 or (a.provider is not null and m.bucket in ('avatars','company-logos','portfolios')) or (m.bucket='service-images' and exists(select from posts p where p.id=m.post and p.kind='service' and p.owner=a.id and p.status='open')))`,
@@ -719,12 +734,6 @@ app.use("/api", async (r, res) => {
         "Wrong publication endpoint.",
         403,
       );
-    if (
-      "marketplace_role" in Object(b) ||
-      "preferred_portal" in Object(b) ||
-      "role" in Object(b)
-    )
-      throw new Failure("Account type is permanent.", 403);
 
     if (path === "preferences") {
       const prefs = z
@@ -1031,7 +1040,16 @@ app.use("/api", async (r, res) => {
           id.parse(b.id),
         ))
       ) {
-        ensure(publicView.some((p) => p.id === b.id));
+        ensure(
+          publicView.some(
+            (p) =>
+              p.id === b.id &&
+              p.owner !== uid &&
+              (p.kind === "service") === (me.marketplace_role === "client"),
+          ),
+          "This listing belongs to the other portal.",
+          403,
+        );
         await rows("insert into saved values($1,$2)", uid, b.id);
       }
       return {};
@@ -1897,7 +1915,7 @@ app.use("/api", async (r, res) => {
     }
     if (!result) {
       result = await run();
-      if (user && !route.startsWith("auth") && route !== "separate")
+      if (user && !route.startsWith("auth"))
         await rows(
           "insert into retries values($1,$2,$3,$4)",
           user.uid,

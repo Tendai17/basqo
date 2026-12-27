@@ -149,7 +149,7 @@ export async function checkIdentity(c: PoolClient) {
           user.phone_confirmed_at = new Date().toISOString();
           await assert.rejects(request("phone-verify", code), /account review/);
           create = true;
-          await request("phone", { ...sms, signup: true });
+          await request("phone", { ...sms, signup: true, confirmed: true });
           assert.ok(!cookie.includes(user.phone));
           await assert.rejects(
             request("phone-verify", code, crypto.randomUUID()),
@@ -160,7 +160,12 @@ export async function checkIdentity(c: PoolClient) {
             /expired/,
           );
         } else if (kind !== "email") {
-          const { external } = await request(kind, { side, next });
+          const { external } = await request(kind, {
+            side,
+            next,
+            signup: true,
+            confirmed: true,
+          });
           const url = new URL(external!);
           assert.equal(url.searchParams.get("provider"), kind);
           assert.equal(
@@ -182,7 +187,7 @@ export async function checkIdentity(c: PoolClient) {
           );
           cookie = original;
         } else {
-          await request("join", { ...login, side, next });
+          await request("join", { ...login, side, next, confirmed: true });
           assert.equal(
             (
               await c.query(
@@ -195,7 +200,7 @@ export async function checkIdentity(c: PoolClient) {
           await assert.rejects(request("login", login), {
             message: wrongPortal(side),
           });
-          await request("join", { ...login, side, next });
+          await request("join", { ...login, side, next, confirmed: true });
         }
         assert.equal(uid, "");
         const newTab = kind === "email" && side === "client";
@@ -239,6 +244,45 @@ export async function checkIdentity(c: PoolClient) {
           user.phone = original;
         }
         if (kind === "email") {
+          await assert.rejects(
+            request("join", {
+              ...login,
+              email: " " + user.email.toUpperCase() + " ",
+              confirmed: true,
+            }),
+            /may already exist/,
+          );
+          // A linked Google login proves ownership through the existing UUID.
+          user.identities.push({ provider: "google" });
+          await request("google", {
+            side: other,
+            signup: true,
+            confirmed: true,
+          });
+          const linked = await request("callback", { code: "linked" });
+          assert.equal(linked.side, side);
+          assert.equal(uid, account);
+          const realId = user.id;
+          user.id = crypto.randomUUID();
+          await request("google", {
+            side: other,
+            signup: true,
+            confirmed: true,
+          });
+          await assert.rejects(
+            request("callback", { code: "different" }),
+            /account review/,
+          );
+          assert.equal(
+            (
+              await c.query(
+                "select count(*)::int n from accounts where email=$1",
+                [user.email],
+              )
+            ).rows[0].n,
+            1,
+          );
+          user.id = realId;
           await changePassword(c, account, user.email, {
             current: login.password,
             password: crypto.randomUUID(),
@@ -276,9 +320,10 @@ export async function checkIdentity(c: PoolClient) {
           });
         else {
           await request(kind, { side: other });
-          await assert.rejects(request("callback", { code: "fake", side }), {
-            message: wrongPortal(side),
-          });
+          const returned = await request("callback", { code: "fake", side });
+          assert.equal(returned.side, side);
+          assert.equal(uid, account);
+          uid = "";
         }
         assert.equal(uid, "");
         assert.deepEqual(

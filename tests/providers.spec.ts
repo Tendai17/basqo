@@ -52,6 +52,13 @@ test("Both portals discover providers and use the SMS challenge in the original 
           path: "test-results/providers-" + mode + ".png",
           fullPage: true,
         });
+      if (mode === "signup") {
+        for (const name of ["Google", "Facebook", "phone"])
+          await expect(
+            page.getByRole("button", { name: "Continue with " + name }),
+          ).toBeDisabled();
+        await page.getByRole("checkbox", { name: /I confirm/ }).check();
+      }
       await page.getByRole("button", { name: "Continue with phone" }).click();
       await expect(page.getByLabel("Email address")).toHaveCount(0);
       await page.getByLabel("Mobile number").fill("0770000001");

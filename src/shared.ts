@@ -192,3 +192,10 @@ export function wrongPortal(side: Side) {
     " portal."
   );
 }
+
+export const permanentNotice =
+  "Your account type is permanent. Each email address can only be registered as either a client or a service provider.";
+export const duplicateNotice =
+  "An account may already exist with this email. Please sign in or recover your password.";
+export const confirmNotice =
+  "Confirm your permanent account type before continuing.";

@@ -1,5 +1,4 @@
 import { prepareTab, tabFetch, subscribe, TabImage, TabDownload } from "./tab";
-import { Separate, Claim } from "./Separate";
 import {
   PublicLayout,
   ClientLayout,
@@ -8,7 +7,7 @@ import {
   Hub,
   activity,
 } from "./Portals";
-import { wrongPortal } from "./shared";
+import { duplicateNotice, wrongPortal } from "./shared";
 import {
   QuickJob,
   QuickEditor,
@@ -678,13 +677,19 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
             <Cards posts={posts} />
           ) : (
             <Empty>
-              <h3>No {jobs ? "jobs" : "services"} found</h3>
+              <h3>
+                {q.size
+                  ? "No matches for these filters"
+                  : jobs
+                    ? "No open jobs yet"
+                    : "No services published yet"}
+              </h3>
               <p>
-                Try another area or category, or{" "}
-                {jobs || s.me?.marketplace_role === "provider"
-                  ? "publish a service"
-                  : "post a job"}
-                .
+                {q.size
+                  ? "Try another area or category."
+                  : jobs
+                    ? "New jobs will appear here as clients post them. You can also list your own service."
+                    : "Post a job to tell professionals what you need, where and when."}
               </p>
               <A
                 to={
@@ -2059,7 +2064,6 @@ function Account() {
       title={me[me.marketplace_role]?.name || me.name}
       sub={me.email ?? me.phone ?? undefined}
     >
-      {!me[me.marketplace_role] && me.verified && me.email && <Claim />}
       <AlertSettings />
       {me[me.marketplace_role] && !s.privateStage && (
         <div className="card stack">
@@ -2248,7 +2252,6 @@ function Screen() {
     { me } = s,
     [section, id, edit] = location.pathname.slice(1).split("/"),
     q = new URLSearchParams(location.search);
-  if (me && !me.marketplace_role) return <Separate />;
   if (!section && s.managed && q.has("code")) return <Callback />;
   const side = me?.marketplace_role;
   if (!section)
@@ -2278,6 +2281,8 @@ function Screen() {
         (section === "jobs" && !id))) ||
       (side === "provider" &&
         (["client", "hire"].includes(section) ||
+          (section === "services" && !id) ||
+          (section === "people" && !id) ||
           (section === "jobs" && id === "new"))) ||
       (["join", "signup", "enter", "login", "verify", "recover"].includes(
         section,
@@ -2372,13 +2377,7 @@ function Screen() {
         <Navigate replace to={route(side, "signup", q.get("next") || "")} />
       );
     if (section === "enter") return <Enter side={side} />;
-    if (section === "join" && me?.verified)
-      return (
-        <>
-          {!me[side] && me.email && <Claim />}
-          <Setup side={side} />
-        </>
-      );
+    if (section === "join" && me?.verified) return <Setup side={side} />;
     if (me && section !== "recover" && (me.verified || section !== "verify"))
       return <Enter side={side} />;
     return <Auth mode={section === "join" ? "signup" : section} side={side} />;
@@ -2432,7 +2431,7 @@ function Screen() {
           <Empty>
             {area || keywords
               ? "No matching providers. Try a broader search."
-              : "No public profiles yet."}
+              : "No professionals have published a profile yet. You can post a job now and check back for replies."}
           </Empty>
         ) : (
           <div className="grid">
@@ -2461,7 +2460,10 @@ function Screen() {
                     <Link
                       className="skillChip"
                       key={skill}
-                      to={"/people?q=" + encodeURIComponent(skill)}
+                      to={
+                        (side === "provider" ? "/jobs?q=" : "/people?q=") +
+                        encodeURIComponent(skill)
+                      }
                     >
                       {skill}
                     </Link>
@@ -2538,6 +2540,14 @@ function Screen() {
       );
     if (id !== "new") {
       const p = s.posts.find((v) => v.id === id);
+      if (
+        me &&
+        p &&
+        p.owner !== me.id &&
+        ((side === "provider" && p.kind === "service") ||
+          (side === "client" && p.kind !== "service"))
+      )
+        return <Navigate replace to={homeFor(me.marketplace_role)} />;
       if (p?.kind === "quick" && me) {
         if (!edit) return <QuickJob p={p} />;
         if (p.owner === me.id)
@@ -2774,7 +2784,7 @@ function App() {
         ) : (
           <PublicLayout s={s} />
         ))}
-      {error && (
+      {error && error !== duplicateNotice && (
         <div className="toast" role="alert">
           {error}
           {(["client", "provider"] as const).map(

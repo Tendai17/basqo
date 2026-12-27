@@ -2,7 +2,7 @@
 
 Apply the [Quick Jobs migration](../supabase/migrations/20261226172854_quick_matching.sql) once as schema owner in a transaction after the existing live migrations. It targets only the basqo schema. Keep the private review database separate. The local test runner includes this migration automatically.
 
-Apply the [account separation migration](../supabase/migrations/20261227054606_marketplace_roles.sql) next. See [account separation](auth-setup.md#account-separation) for the recovery process.
+Apply the [account separation migration](../supabase/migrations/20261227054606_marketplace_roles.sql) next. See [account separation](auth-setup.md#account-separation) for permanent role enforcement.
 
 ## Two-account walkthrough
 

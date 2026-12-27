@@ -49,6 +49,7 @@ for (const run of [c, a, b, other]) {
   const email = crypto.randomUUID() + "@example.org";
   emails.push(email);
   const x = await run("auth/join", {
+    confirmed: true,
     email,
     password,
     name: "Demo",
@@ -262,6 +263,74 @@ const db = new Pool({
   password: readFileSync(".data/test/key", "utf8"),
 });
 try {
+  for (const email of [emails[0], "  " + emails[0].toUpperCase() + "  "])
+    await account()(
+      "auth/join",
+      { side: "provider", email, password, confirmed: true },
+      409,
+    );
+  await account()(
+    "auth/join",
+    { side: "provider", email: crypto.randomUUID() + "@example.org", password },
+    400,
+  );
+  await c("claim", {}, 403);
+  await a("role", { role: "client" }, 403);
+  const raceEmail = crypto.randomUUID() + "@example.org";
+  const concurrent = await Promise.all(
+    ["provider", "client"].map(async (side, i) => {
+      const response = await fetch(origin + "/api/auth/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin,
+          "X-Basqo": "1",
+          "X-Basqo-Tab": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          confirmed: true,
+          side,
+          email: i ? raceEmail : " " + raceEmail.toUpperCase() + " ",
+          password,
+        }),
+      });
+      return response.status;
+    }),
+  );
+  assert.deepEqual(concurrent.sort(), [200, 409]);
+  assert.equal(
+    (
+      await db.query(
+        "select count(*)::int n from basqo.accounts where email=$1",
+        [raceEmail],
+      )
+    ).rows[0].n,
+    1,
+  );
+  const former = account();
+  const temporary = crypto.randomUUID() + "@example.org";
+  const joined = await former("auth/join", {
+    side: "client",
+    email: temporary,
+    password,
+    confirmed: true,
+  });
+  await former("auth/verify", { code: joined.code });
+  assert.ok((await former("state")).me);
+  await db.query(
+    "delete from basqo.sessions where uid in(select id from basqo.accounts where email=$1)",
+    [temporary],
+  );
+  await db.query("delete from basqo.accounts where email=$1", [temporary]);
+  assert.equal((await former("state")).me, null);
+  await former(
+    "auth/login",
+    { email: temporary, password, side: "client" },
+    401,
+  );
+  console.log(
+    "Case-normalized duplicates, simultaneous signup, confirmation, deleted sessions and role denial passed",
+  );
   const clientId = (await c("state")).me.id,
     providerId = (await a("state")).me.id;
   await assert.rejects(
@@ -343,6 +412,7 @@ try {
   for (const [i, who] of pool.entries()) {
     if (i > 2) {
       const signup = await who("auth/join", {
+        confirmed: true,
         side: "provider",
         email: crypto.randomUUID() + "@example.org",
         password,

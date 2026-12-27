@@ -62,4 +62,19 @@ if (
       "utf8",
     ),
   );
+if (
+  !(
+    await pool.query(
+      "select to_regclass('basqo.account_normalized_email') ready",
+    )
+  ).rows[0].ready
+)
+  await pool.query(
+    "begin;" +
+      readFileSync(
+        "supabase/migrations/20261227141213_exclusive_portals.sql",
+        "utf8",
+      ) +
+      "commit;",
+  );
 await pool.end();

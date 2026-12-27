@@ -2,7 +2,7 @@
 
 The production project is **tuksaoukpzozvmgmoppc**. In the [Table Editor](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/editor) choose **public** and include views. Use the private **basqo** schema for underlying operational tables. Run [db/verify.sql](../db/verify.sql) in the SQL Editor for counts, relationships, indexes, policies and bucket settings. The script returns no user content.
 
-The installation has 10 public tables, 34 private tables and 78 public views. Views read the original records at query time. Run the application for writes so authorization, change history, matching and notifications run together.
+The application has 10 public tables, 34 private operating tables and 78 public views. Recovery data is kept separately. Views read the original records at query time. Run the application for writes so authorization, change history, matching and notifications run together.
 
 ```mermaid
 erDiagram
@@ -41,8 +41,8 @@ erDiagram
 | Table | Contents |
 |---|---|
 | accounts | Auth subject, permanent role, role-specific profile, protected drafts and staff verification fields |
-| registration_roles | Server-held initial account choice during verification |
-| profile_separations | Protected legacy ownership and short-lived pairing proof |
+| registration_roles | Permanent portal reservation, keyed by Supabase subject |
+| profile_separations | Retired pairing table, inaccessible to the app |
 | account_backup_31 | Restricted pre-separation profile snapshot |
 | ownership_backup_31 | Restricted listing ownership snapshot |
 | availability_backup_31 | Restricted availability snapshot |

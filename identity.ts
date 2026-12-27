@@ -11,7 +11,14 @@ import { z } from "zod";
 import { verify } from "otplib";
 import type { Request, Response } from "express";
 import { env, local, privateStage } from "./connection.ts";
-import { wrongPortal, sideOf, allowedReturn, type Side } from "./src/shared.ts";
+import {
+  confirmNotice,
+  duplicateNotice,
+  wrongPortal,
+  sideOf,
+  allowedReturn,
+  type Side,
+} from "./src/shared.ts";
 
 export const managed = env.IDENTITY_SOURCE === "supabase";
 const unavailable = { google: false, facebook: false, phone: false };
@@ -233,6 +240,11 @@ export async function authenticate(
     )
       res.clearCookie(intent.emailSource, { path: "/api" });
   }
+  const registering =
+    resource === "join" ||
+    (["phone", "google", "facebook"].includes(resource) && b.signup === true);
+  if (registering && b.confirmed !== true)
+    throw new IdentityFailure(confirmNotice);
   const linkReset = resource === "reset" && b.fromLink === true;
   const side =
     linkReset ||
@@ -303,7 +315,11 @@ export async function authenticate(
       new URL(data.url).origin !== new URL(env.SUPABASE_URL!).origin
     )
       throw new IdentityFailure("This sign-in method is unavailable.");
-    remember(r, res, side, next, { oauth: resource, verifier: verifier() });
+    remember(r, res, side, next, {
+      oauth: resource,
+      signup: registering,
+      verifier: verifier(),
+    });
     return { external: data.url };
   }
   if (resource === "phone-verify") {
@@ -413,6 +429,15 @@ export async function authenticate(
     } else {
       const password = z.string().min(10).max(128).parse(b.password);
       if (resource === "join") {
+        // Serialize the check and reservation before sending a signup to Auth.
+        await c.query("select pg_advisory_xact_lock(hashtextextended($1,41))", [
+          email,
+        ]);
+        if (
+          (await c.query("select 1 from accounts where email=$1", [email]))
+            .rowCount
+        )
+          throw new IdentityFailure(duplicateNotice);
         const result = await auth.signUp({
           email,
           password,
@@ -429,19 +454,20 @@ export async function authenticate(
         // Persist the first selection against the real subject before email
         // confirmation. Obfuscated duplicate sign-ups have no identities.
         const signed = result.data.user;
-        if (
-          !session &&
-          signed?.identities?.length &&
-          !signed.email_confirmed_at
-        )
-          await c.query(
-            "insert into registration_roles(subject,side) values($1,$2) on conflict do nothing",
-            [signed.id, side],
-          );
-        if (!session) {
-          remember(r, res, side, next, { email, verifier: verifier() });
-          return { sent: true };
-        }
+        if (!signed?.identities?.length || signed.email_confirmed_at)
+          throw new IdentityFailure(duplicateNotice);
+        await c.query(
+          "insert into registration_roles(subject,side) values($1,$2) on conflict do nothing",
+          [signed.id, side],
+        );
+        const reserved = await c.query(
+          "select side from registration_roles where subject=$1",
+          [signed.id],
+        );
+        if (reserved.rows[0]?.side !== side)
+          throw new IdentityFailure(duplicateNotice);
+        remember(r, res, side, next, { email, verifier: verifier() });
+        return { sent: true };
       } else if (resource === "login") {
         session = (await auth.signInWithPassword({ email, password })).data
           .session;
@@ -459,9 +485,10 @@ export async function authenticate(
   } = await auth.getUser(session.access_token);
   if (!user || user.id !== session.user.id) throw new IdentityFailure(denied);
   const sms = resource === "phone-verify";
-  const phone = sms ? verifiedPhone(user) : null;
-  const email =
-    !sms && user.email_confirmed_at ? user.email?.toLowerCase() : null;
+  const phone = verifiedPhone(user) ?? null;
+  const email = user.email_confirmed_at
+    ? user.email?.trim().toLowerCase() || null
+    : null;
   if (
     sms
       ? !phone || phone !== intent?.phone
@@ -485,13 +512,9 @@ export async function authenticate(
       user.id,
     ])
   ).rows[0];
+  const social = resource === "callback" && !!intent?.oauth;
   const selected =
-    pending?.side ??
-    (resource === "join" ||
-    (resource === "callback" && intent?.oauth) ||
-    (sms && intent?.signup)
-      ? side
-      : undefined);
+    pending?.side ?? ((social || sms) && intent?.signup ? side : undefined);
   if (selected && selected === side)
     await c.query(
       "insert into accounts(auth_subject,email,phone,name,verified,marketplace_role,preferred_portal) values($1,$2,$4,'Basqo member',true,$3,$3) on conflict do nothing",
@@ -504,15 +527,21 @@ export async function authenticate(
     )
   ).rows[0];
   const registered = account?.marketplace_role || pending?.side;
-  if (registered && registered !== side) {
+  // Only a verified linked social identity can take its existing account
+  // to the original portal. Never adopt a role from the callback URL.
+  const destination = social && account ? account.marketplace_role : side;
+  if (registered && registered !== destination) {
     await auth.signOut({ scope: "local" });
     clearIntent();
     throw new IdentityFailure(wrongPortal(registered));
   }
   if (!account) {
+    clearIntent();
     await auth.signOut({ scope: "local" });
     throw new IdentityFailure(
-      "This identity requires account review. Use your original registration or contact support.",
+      social && !intent?.signup
+        ? "No linked Basqo account found. Choose Join free to confirm your account type."
+        : "This identity requires account review. Use your original registration or contact support.",
     );
   }
   if (account.role) {
@@ -531,7 +560,7 @@ export async function authenticate(
   }
   await login(account.id, !!account.role, session);
   clearIntent();
-  return { side, next };
+  return { side: destination, next: destination === side ? next : "" };
 }
 export async function attachSession(
   c: PoolClient,
@@ -564,7 +593,7 @@ export async function checkSession(
     !data.user ||
     data.user.id !== row.auth_subject ||
     (row.email
-      ? data.user.email?.toLowerCase() !== row.email ||
+      ? data.user.email?.trim().toLowerCase() !== row.email ||
         !data.user.email_confirmed_at
       : !row.phone || verifiedPhone(data.user) !== row.phone)
   )

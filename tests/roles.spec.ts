@@ -39,6 +39,8 @@ async function submit(
   password: string,
   button: string,
 ) {
+  if (button === "Create account")
+    await page.getByRole("checkbox", { name: /I confirm/ }).check();
   await page.locator("[name=email]").fill(email);
   await page.locator("[name=password]").fill(password);
   await page
@@ -75,6 +77,10 @@ for (const side of ["client", "provider"])
     await expect(page.getByText("Individual", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("Individual", { exact: true })).toBeVisible();
+    await page.goto(side === "provider" ? "/services" : "/jobs");
+    await expect(page).toHaveURL(
+      new RegExp("/" + (side === "client" ? "hire" : "work") + "$"),
+    );
     await page.goto("/join/" + other);
     await expect(page).toHaveURL(
       new RegExp("/" + (side === "client" ? "hire" : "work") + "$"),
@@ -159,4 +165,62 @@ test("copied links, cloned storage and sign-out stay isolated in one browser", a
   ).toBeVisible();
   await provider.reload();
   await expect(provider.getByText(other, { exact: true })).toBeVisible();
+});
+
+test("permanent signup, safe duplicate response and four independent identities", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60000);
+  const tabs = [
+    page,
+    await context.newPage(),
+    await context.newPage(),
+    await context.newPage(),
+  ];
+  const emails = tabs.map(() => randomUUID() + "@example.org");
+  const roles = ["client", "provider", "provider", "client"];
+  const password = randomUUID();
+  await page.setViewportSize({ width: 360, height: 850 });
+  await page.goto("/signup");
+  await expect(
+    page.getByRole("heading", { name: "How would you like to use Basqo?" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Each email address can only be registered/),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "test-results/registration-choice.png",
+    fullPage: true,
+  });
+  for (const [i, p] of tabs.entries()) {
+    await p.goto("/signup/" + roles[i]);
+    if (i === 1) {
+      await submit(p, emails[0].toUpperCase(), password, "Create account");
+      const notice = p
+        .getByRole("status")
+        .filter({ hasText: /account may already exist/ });
+      await expect(notice).toBeVisible();
+      await expect(notice).not.toContainText(/client|provider/i);
+      await expect(
+        notice.getByRole("link", { name: "Sign in", exact: true }),
+      ).toBeVisible();
+      await expect(
+        notice.getByRole("link", { name: "Forgot password?" }),
+      ).toBeVisible();
+      await notice.getByRole("link", { name: "Use another email" }).click();
+      await expect(p.locator("[name=email]")).toHaveValue("");
+    }
+    await submit(p, emails[i], password, "Create account");
+    await p.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(p.getByText("Individual", { exact: true })).toBeVisible();
+    await p.goto("/account");
+    await expect(p.getByText(emails[i], { exact: true })).toBeVisible();
+  }
+  await tabs[1].getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(tabs[1].locator(".hero")).toBeVisible();
+  for (const i of [0, 2, 3]) {
+    await tabs[i].reload();
+    await expect(tabs[i].getByText(emails[i], { exact: true })).toBeVisible();
+  }
 });

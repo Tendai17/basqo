@@ -18,6 +18,8 @@ import {
 import { Link, Navigate, useLocation } from "react-router-dom";
 import {
   categories,
+  permanentNotice,
+  duplicateNotice,
   allowedReturn,
   homeFor,
   wrongPortal,
@@ -28,8 +30,8 @@ import { useApp, Page } from "./main";
 const label = (side: Side) => (side === "client" ? "Client" : "Provider");
 const copy = (side: Side) =>
   side === "client"
-    ? "Hire someone, post a job or compare offers."
-    : "Find work, list a service or respond to jobs.";
+    ? "Find professionals, request services and hire skilled people."
+    : "Showcase your skills, receive opportunities and grow your business.";
 const title = (side: Side) =>
   side === "client" ? "I need a service" : "I offer services";
 export function route(side: Side, path: string, next?: string) {
@@ -83,8 +85,12 @@ export function Choices({
   const joining = mode === "join" || mode === "signup";
   return (
     <Page
-      title={joining ? "Join Basqo" : "Sign in to Basqo"}
-      sub="Choose your account type. Hiring and offering services require separate verified accounts."
+      title={joining ? "How would you like to use Basqo?" : "Sign in to Basqo"}
+      sub={
+        joining
+          ? permanentNotice
+          : "Choose the account type you registered with."
+      }
     >
       {options}
       {!s.me && (
@@ -149,6 +155,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
   const fromLink =
     mode === "recover" && new URLSearchParams(query).get("reset") === "1";
   const [reset, setReset] = useState(fromLink),
+    [confirmed, setConfirmed] = useState(false),
     [mobile, setMobile] = useState(false),
     [number, setNumber] = useState(""),
     [challenge, setChallenge] = useState(false),
@@ -162,6 +169,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     recover = mode === "recover",
     basic = login || join,
     next = useNext(side);
+  const locked = busy || (join && !confirmed);
   const preview = s.local || s.privateStage;
   const waitingForEmail = !preview && (verify || (reset && !fromLink));
   useEffect(() => {
@@ -197,7 +205,15 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     }
   }, [wait]);
   async function sendText() {
-    if (await act("auth/phone", { phone: number, side, next, signup: join })) {
+    if (
+      await act("auth/phone", {
+        phone: number,
+        side,
+        next,
+        signup: join,
+        confirmed,
+      })
+    ) {
       setChallenge(true);
       setWait(60);
     }
@@ -205,7 +221,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.currentTarget));
-    const data = { ...fields, side, next, fromLink };
+    const data = { ...fields, side, next, fromLink, confirmed };
     if (recover && !reset) {
       if (await act("auth/recover", data)) setReset(true);
       return;
@@ -237,17 +253,33 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
       <section className="card stack loginPanel">
         <h1>{heading}</h1>
         {join && (
-          <>
-            <p>
-              {side === "client"
-                ? "Hire skilled professionals and get things done across Zimbabwe."
-                : "Find customers, receive job requests and grow your service business."}
-            </p>
-            <small>
-              This account type is permanent. Use a different verified identity
-              for the other account type.
-            </small>
-          </>
+          <div className="portalConfirm">
+            <p>{permanentNotice}</p>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                disabled={busy || challenge}
+                onChange={(e) => setConfirmed(e.target.checked)}
+              />
+              I confirm my {side === "client" ? "client" : "service provider"}{" "}
+              account type
+            </label>
+          </div>
+        )}
+        {join && error === duplicateNotice && (
+          <div className="stack" role="status">
+            <p>{duplicateNotice}</p>
+            <div className="actions">
+              <Link className="btn outline" to={route(side, "login", next)}>
+                Sign in
+              </Link>
+              <Link to={route(side, "recover", next)}>Forgot password?</Link>
+              <Link to={route(side, "signup", next)} replace>
+                Use another email
+              </Link>
+            </div>
+          </div>
         )}
         {(["client", "provider"] as const).map(
           (dest) =>
@@ -295,7 +327,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                       required
                     />
                   </label>
-                  <button className="btn" disabled={busy}>
+                  <button className="btn" disabled={locked}>
                     Verify code <ArrowRight />
                   </button>
                   <button
@@ -307,7 +339,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                   </button>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() => setChallenge(false)}
                   >
                     Change number
@@ -324,7 +356,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                       autoComplete="tel"
                       placeholder="+263 77 123 4567"
                       maxLength={32}
-                      disabled={busy}
+                      disabled={locked}
                       value={number}
                       onChange={(e) => setNumber(e.target.value)}
                       required
@@ -334,7 +366,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                     Enter a Zimbabwean mobile number or include your country
                     code. We’ll send a one-time code by SMS.
                   </small>
-                  <button className="btn" disabled={busy}>
+                  <button className="btn" disabled={locked}>
                     Send code <ArrowRight />
                   </button>
                 </>
@@ -357,8 +389,15 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             {s.google && (
               <button
                 className="btn outline"
-                disabled={busy}
-                onClick={() => void act("auth/google", { side, next })}
+                disabled={locked}
+                onClick={() =>
+                  void act("auth/google", {
+                    side,
+                    next,
+                    signup: join,
+                    confirmed,
+                  })
+                }
               >
                 <span aria-hidden="true" className="googleMark">
                   G
@@ -369,8 +408,15 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             {s.facebook && (
               <button
                 className="btn outline"
-                disabled={busy}
-                onClick={() => void act("auth/facebook", { side, next })}
+                disabled={locked}
+                onClick={() =>
+                  void act("auth/facebook", {
+                    side,
+                    next,
+                    signup: join,
+                    confirmed,
+                  })
+                }
               >
                 <span aria-hidden="true" className="facebookMark">
                   f
@@ -381,7 +427,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             {s.phone && (
               <button
                 className="btn outline"
-                disabled={busy}
+                disabled={locked}
                 onClick={() => setMobile(true)}
               >
                 <Smartphone aria-hidden="true" /> Continue with phone
@@ -389,6 +435,9 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             )}
             <div className="divider">Continue with email</div>
           </>
+        )}
+        {basic && !mobile && !s.google && !s.facebook && !s.phone && join && (
+          <div className="divider">Continue with email</div>
         )}
         {preview && basic && (
           <small className="note">
@@ -421,6 +470,14 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                 <Link className="btn" to={route(side, "login", next)}>
                   Back to sign in <ArrowRight />
                 </Link>
+                <div className="actions">
+                  <Link to={route(side, "recover", next)}>
+                    Forgot password?
+                  </Link>
+                  <Link to={route(side, "signup", next)}>
+                    Use another email
+                  </Link>
+                </div>
               </>
             )}
             <button
@@ -511,7 +568,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             {login && !preview && (
               <Link to={route(side, "recover", next)}>Forgot password?</Link>
             )}
-            <button className="btn" disabled={busy}>
+            <button className="btn" disabled={locked}>
               {verify
                 ? preview
                   ? "Verify"

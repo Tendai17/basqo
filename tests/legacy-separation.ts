@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { ensure } from "./matching.ts";
-import type { Side } from "./src/shared.ts";
+import { ensure } from "../matching.ts";
+import type { Side } from "../src/shared.ts";
 
 type Identity = {
   id: string;

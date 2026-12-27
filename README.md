@@ -22,7 +22,7 @@ The catalogue and aliases live in `src/catalogue.ts`. Profiles and posts keep th
 
 ## Join from a phone
 
-Choose **Join free**, select a portal and use your email address and a unique password of 10 or more characters. If asked to confirm, open the latest email in the same browser or enter its one-time code. Supabase requires a custom SMTP sender to deliver mail outside the project team. See [email configuration](docs/auth-setup.md).
+Choose **Join free**, select a portal, confirm the permanent account type and use your email address and a unique password of 10 or more characters. If asked to confirm, open the latest email in the same browser or enter its one-time code. Supabase requires a custom SMTP sender to deliver mail outside the project team. See [email configuration](docs/auth-setup.md).
 
 1. Select **I need a service**. Choose Individual or Firm. Finish setup to reach [/hire](https://basqo.onrender.com/hire). Post a job or find providers.
 2. Paste the site address into a fresh tab and register as a provider using a different verified email to respond to the first account’s job. Choose **I offer services**, complete setup and open [/work](https://basqo.onrender.com/work). For quick jobs set matching areas and skills, then go available. Use List a service to publish a package.
@@ -85,7 +85,7 @@ See [tab sessions](docs/authentication.md#independent-tabs) for the X-Basqo-Tab 
 
 ## Deployment and rollback
 
-See [Supabase and Render operations](docs/auth-setup.md). Keep the prior private schemas and the original BasaBloom service separate. The verified Basqo account was migrated to the dedicated Supabase project. See [backup and restore](docs/backup-and-restore.md).
+See [Supabase and Render operations](docs/auth-setup.md). Keep the prior private schemas and the original BasaBloom service separate. The Phase 4.1 reset retired the prior membership and recovery workflow. Use a new, verified identity for each portal. See [backup and restore](docs/backup-and-restore.md).
 
 ## Staff provisioning
 
