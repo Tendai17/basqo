@@ -5,7 +5,7 @@ import type { Side } from "./src/shared.ts";
 
 type Identity = {
   id: string;
-  email: string;
+  email: string | null;
   marketplace_role: Side | null;
   verified: boolean;
 };
@@ -39,7 +39,11 @@ export async function claim(
   code: unknown,
   hash: (s: string) => string,
 ) {
-  ensure(me.verified && me.marketplace_role, "Verify the second account.", 403);
+  ensure(
+    me.verified && me.email && me.marketplace_role,
+    "Verify the second account by email.",
+    403,
+  );
   const x = (
     await c.query(
       `select x.* from profile_separations x join accounts a on a.id=x.original

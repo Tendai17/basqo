@@ -1,7 +1,8 @@
 import { claim, separate } from "./separation.ts";
 import {
   managed,
-  google,
+  providers,
+  phoneNumber,
   authenticate,
   attachSession,
   checkSession,
@@ -187,6 +188,18 @@ app.use(
     limit: local && env.TEST_DB === "1" ? 100 : 25,
   }),
 );
+const slowDown = { error: "Wait before requesting another text code." };
+app.post(
+  "/api/auth/phone",
+  rateLimit({ windowMs: 600000, limit: 5, message: slowDown }),
+  rateLimit({
+    windowMs: 60000,
+    limit: 1,
+    message: slowDown,
+    keyGenerator: (r) => digest(phoneNumber(r.body?.phone) || "invalid"),
+    skip: (r) => !phoneNumber(r.body?.phone),
+  }),
+);
 const streams = new Map<Response, string>();
 app.get("/api/events", async (r, res) => {
   if (managed) {
@@ -266,7 +279,7 @@ app.use("/api", async (r, res) => {
         403,
       );
     const me = await one(
-      "select a.id,email,name,verified,client,provider,onboarding,marketplace_role,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
+      "select a.id,email,a.phone,name,verified,client,provider,onboarding,marketplace_role,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
       session,
     );
     const uid = me?.id;
@@ -305,6 +318,7 @@ app.use("/api", async (r, res) => {
     };
     if (write && path === "auth/password" && managed) {
       ensure(uid && me.verified, "Please sign in.", 401);
+      ensure(me.email, "Password changes require an email account.", 403);
       const result = await changePassword(c, uid, me.email, b);
       cookie(res, "");
       return result;
@@ -316,8 +330,10 @@ app.use("/api", async (r, res) => {
         (managed || !["verify", "resend"].includes(resource))
       )
         throw new Failure("Sign out before using another account.", 403);
-      if (managed && resource !== "logout")
+      if (managed && resource !== "logout") {
+        ensure(path === "auth/" + resource, "Unknown sign-in method.");
         return authenticate(c, r, res, resource, origin, login);
+      }
       if (resource === "logout") res.clearCookie("bq_intent", { path: "/" });
       if (resource === "logout") {
         await rows(
@@ -463,7 +479,7 @@ app.use("/api", async (r, res) => {
         local,
         privateStage,
         managed,
-        google,
+        ...(await providers()),
         posts: publicView,
         people: people.map((p) => ({
           id: p.id,

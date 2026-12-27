@@ -8,12 +8,13 @@ import { wrongPortal } from "../src/shared.ts";
 export async function checkIdentity(c: PoolClient) {
   Object.assign(process.env, {
     IDENTITY_SOURCE: "supabase",
-    GOOGLE_ENABLED: "true",
     SESSION_KEY: crypto.randomUUID(),
     SUPABASE_URL: "https://example.invalid",
     SUPABASE_PUBLISHABLE_KEY: "test-placeholder",
   });
-  const { authenticate, changePassword } = await import("../identity.ts");
+  const { authenticate, changePassword, attachSession, checkSession } =
+    await import("../identity.ts");
+  let sid = "";
   let cookie = "",
     uid = "";
   const res = {
@@ -24,47 +25,92 @@ export async function checkIdentity(c: PoolClient) {
       cookie = "";
     },
   } as unknown as ServerResponse;
-  const request = (path: string, body: Record<string, string>) =>
+  const request = (path: string, body: Record<string, string | boolean>) =>
     authenticate(
       c,
       { body, headers: { cookie } } as Request,
       res,
       path,
       "https://basqo.example",
-      async (id) => {
+      async (id, _staff, session) => {
         uid = id;
+        sid = crypto.randomUUID();
+        assert.ok(session);
+        await c.query("insert into sessions(id,uid) values($1,$2)", [sid, id]);
+        await attachSession(c, sid, session);
       },
     );
   const fetchOriginal = globalThis.fetch;
   try {
     for (const side of ["client", "provider"] as const) {
       const other = side === "client" ? "provider" : "client";
-      for (const kind of ["google", "email"]) {
+      for (const kind of ["google", "facebook", "email", "phone"]) {
         uid = "";
         const user = {
           id: crypto.randomUUID(),
-          email: kind + "-" + side + "@example.org",
+          email: kind === "phone" ? "" : kind + "-" + side + "@example.org",
+          phone:
+            kind === "phone"
+              ? side === "client"
+                ? "263770000001"
+                : "263770000002"
+              : "",
+          phone_confirmed_at: "",
           email_confirmed_at: new Date().toISOString(),
           identities: [{ provider: kind }],
         };
+        let create = false,
+          refreshed = false;
         globalThis.fetch = async (input, init) => {
           const url = new URL(String(input));
           assert.equal(url.origin, "https://example.invalid");
           switch (url.pathname) {
             case "/auth/v1/settings":
-              return Response.json({ mailer_autoconfirm: false });
+              return Response.json({
+                external: { google: true, facebook: true, phone: true },
+                phone_autoconfirm: false,
+                mailer_autoconfirm: false,
+              });
+            case "/auth/v1/otp": {
+              const payload = JSON.parse(String(init?.body));
+              assert.equal(payload.phone, "+" + user.phone);
+              assert.equal(payload.channel, "sms");
+              assert.equal(payload.create_user, create);
+              return Response.json({});
+            }
             case "/auth/v1/signup":
               return Response.json({ ...user, email_confirmed_at: null });
             case "/auth/v1/user":
               return Response.json(user);
             case "/auth/v1/verify":
             case "/auth/v1/token":
+              if (url.searchParams.get("grant_type") === "refresh_token") {
+                assert.equal(
+                  JSON.parse(String(init?.body)).refresh_token,
+                  "test-refresh",
+                );
+                refreshed = true;
+              } else if (kind === "phone") {
+                const payload = JSON.parse(String(init?.body));
+                assert.equal(payload.type, "sms");
+                assert.equal(payload.phone, "+" + user.phone);
+                if (payload.token !== "123456")
+                  return Response.json({ message: "expired" }, { status: 403 });
+              }
               if (url.searchParams.get("grant_type") === "pkce")
                 assert.ok(JSON.parse(String(init?.body)).code_verifier);
               return Response.json({
-                access_token: "test-token",
+                access_token: [
+                  "{}",
+                  JSON.stringify({
+                    exp: refreshed ? Math.floor(Date.now() / 1000) + 3600 : 1,
+                  }),
+                  "fixture",
+                ]
+                  .map((s) => Buffer.from(s).toString("base64url"))
+                  .join("."),
                 token_type: "bearer",
-                refresh_token: "test-refresh",
+                refresh_token: refreshed ? "rotated" : "test-refresh",
                 expires_in: 3600,
                 user,
               });
@@ -80,10 +126,34 @@ export async function checkIdentity(c: PoolClient) {
             password: crypto.randomUUID(),
             side: other,
           };
-        if (kind === "google") {
-          const { external } = await request("google", { side, next });
+        const sms = { side, next, phone: "0" + user.phone.slice(3) };
+        const code = { code: "123456", side: other, phone: "+263770000009" };
+        if (kind === "phone") {
+          await assert.rejects(
+            request("phone", { side, phone: "abc" }),
+            /country code/,
+          );
+          await request("phone", sms);
+          await assert.rejects(request("phone-verify", code), /Sign-in failed/);
+          user.phone_confirmed_at = new Date().toISOString();
+          await assert.rejects(request("phone-verify", code), /account review/);
+          create = true;
+          await request("phone", { ...sms, signup: true });
+          assert.ok(!cookie.includes(user.phone));
+          await assert.rejects(
+            request("phone-verify", { code: "000000" }),
+            /expired/,
+          );
+        } else if (kind !== "email") {
+          const { external } = await request(kind, { side, next });
           const url = new URL(external!);
-          assert.equal(url.searchParams.get("provider"), "google");
+          assert.equal(url.searchParams.get("provider"), kind);
+          assert.equal(
+            url.searchParams.get("redirect_to"),
+            "https://basqo.example/auth/callback",
+          );
+          if (kind === "facebook")
+            assert.equal(url.searchParams.get("scopes"), "email");
           assert.ok(url.searchParams.get("code_challenge"));
           const original = cookie;
           cookie += "x1";
@@ -110,13 +180,26 @@ export async function checkIdentity(c: PoolClient) {
         }
         assert.equal(uid, "");
         const result = await request(
-          kind === "google" ? "callback" : "verify",
-          { code: "123456", side: other },
+          kind === "phone"
+            ? "phone-verify"
+            : kind === "email"
+              ? "verify"
+              : "callback",
+          code,
         );
         assert.equal(result.next, next);
         assert.equal(result.side, side);
         assert.ok(uid);
         const account = uid;
+        assert.equal(await checkSession(c, sid), true);
+        assert.equal(refreshed, true);
+        assert.equal(await checkSession(c, sid), true);
+        if (kind === "phone") {
+          const original = user.phone;
+          user.phone = "263770000009";
+          assert.equal(await checkSession(c, sid), false);
+          user.phone = original;
+        }
         if (kind === "email") {
           await changePassword(c, account, user.email, {
             current: login.password,
@@ -131,10 +214,34 @@ export async function checkIdentity(c: PoolClient) {
         }
         uid = "";
         await assert.rejects(request("callback", { code: "fake" }), /expired/);
-        await request("google", { side: other });
-        await assert.rejects(request("callback", { code: "fake", side }), {
-          message: wrongPortal(side),
-        });
+        if (kind === "phone") {
+          create = false;
+          assert.deepEqual(
+            (
+              await c.query("select email,phone from accounts where id=$1", [
+                account,
+              ])
+            ).rows,
+            [{ email: null, phone: "+" + user.phone }],
+          );
+          await request("phone", sms);
+          await request("phone-verify", code);
+          assert.equal(uid, account);
+          uid = "";
+          await request("phone", { ...sms, side: other });
+          await assert.rejects(request("phone-verify", code), {
+            message: wrongPortal(side),
+          });
+        } else if (kind === "email")
+          await assert.rejects(request("login", login), {
+            message: wrongPortal(side),
+          });
+        else {
+          await request(kind, { side: other });
+          await assert.rejects(request("callback", { code: "fake", side }), {
+            message: wrongPortal(side),
+          });
+        }
         assert.equal(uid, "");
         assert.deepEqual(
           (
@@ -148,7 +255,7 @@ export async function checkIdentity(c: PoolClient) {
       }
     }
     console.log(
-      "Supabase SDK with simulated Auth responses passed for Google PKCE, email verification, tamper protection and both wrong portals",
+      "Supabase SDK with simulated Auth responses passed for Google and Facebook PKCE, phone OTP, email verification, tamper protection and both wrong portals",
     );
   } finally {
     globalThis.fetch = fetchOriginal;

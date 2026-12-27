@@ -115,6 +115,8 @@ type State = {
   pushKey?: string;
   managed: boolean;
   google: boolean;
+  facebook: boolean;
+  phone: boolean;
   local: boolean;
   privateStage: boolean;
   now: number;
@@ -122,7 +124,8 @@ type State = {
     | (Person & {
         onboarding: DraftData;
         marketplace_role: Side;
-        email: string;
+        email: string | null;
+        phone: string | null;
         verified: boolean;
         role: string;
         client: {
@@ -2050,15 +2053,18 @@ function Account() {
   const { s, act } = useApp(),
     me = s.me!;
   return (
-    <Page title={me[me.marketplace_role]?.name || me.name} sub={me.email}>
-      {!me[me.marketplace_role] && me.verified && <Claim />}
+    <Page
+      title={me[me.marketplace_role]?.name || me.name}
+      sub={me.email ?? me.phone ?? undefined}
+    >
+      {!me[me.marketplace_role] && me.verified && me.email && <Claim />}
       <AlertSettings />
       {me[me.marketplace_role] && !s.privateStage && (
         <div className="card stack">
           <Gallery owner={me.id} edit />
         </div>
       )}
-      {s.managed && (
+      {s.managed && me.email && (
         <details className="card">
           <summary>Change password</summary>
           <p>Changing your password signs you out on all devices.</p>
@@ -2362,7 +2368,7 @@ function Screen() {
     if (section === "join" && me?.verified)
       return (
         <>
-          {!me[side] && <Claim />}
+          {!me[side] && me.email && <Claim />}
           <Setup side={side} />
         </>
       );
@@ -2716,7 +2722,7 @@ function App() {
         if (device) data.endpoint = device.endpoint;
       }
       const result = await api(path, data);
-      if (result.external && path === "auth/google") {
+      if (result.external && ["auth/google", "auth/facebook"].includes(path)) {
         window.location.assign(result.external);
         return true;
       }
@@ -2727,6 +2733,7 @@ function App() {
       if (result.code && !s?.managed) sessionStorage.testCode = result.code;
       if (
         path === "auth/verify" ||
+        path === "auth/phone-verify" ||
         path === "auth/logout" ||
         path === "close"
       ) {
@@ -2747,6 +2754,7 @@ function App() {
       if (
         path === "auth/login" ||
         path === "auth/verify" ||
+        path === "auth/phone-verify" ||
         path === "auth/callback"
       )
         localStorage.setItem("basqo-session", crypto.randomUUID());

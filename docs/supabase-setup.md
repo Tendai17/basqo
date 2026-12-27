@@ -21,10 +21,9 @@ Enable login on basqo_runtime with a unique strong password using an operator se
 | DB_CA | Supabase TLS root, including PEM delimiters |
 | ORIGIN | https://basqo.onrender.com |
 | SESSION_KEY | Random secret of at least 32 bytes for cookies, intent and session encryption |
-| GOOGLE_ENABLED | false until the Google provider is ready |
 | VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT | Optional Web Push configuration |
 | MIGRATION_DB_URL | Operator tooling only. Keep it off the production service |
 
 See [authentication](authentication.md) for redirects and mail. Render builds the Dockerfile on main manually. Deploy after testing. GET /readyz checks the private account table and validates the deployment identifier against the configured URL. Check the X-Basqo-Project header and anonymous /api/state project. /healthz alone cannot establish database connectivity. Recheck after a restart. Use [verification SQL](../db/verify.sql) to compare inventory.
 
-For testing use the [local workflow](../README.md#local-setup) and a fresh test database. Run npm run test:platform, npm run test:migration, npm run integration and npm run browser. Run hosted email and Google tests only with separately authorized test identities in an isolated project.
+For testing use the [local workflow](../README.md#local-setup) and a fresh test database. Run npm run test:platform, npm run test:migration, npm run integration and npm run browser. Run hosted email, phone, Google and Facebook tests only with separately authorized test identities in an isolated project.

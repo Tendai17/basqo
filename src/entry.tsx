@@ -11,6 +11,7 @@ import {
   Search,
   UserRound,
   Mail,
+  Smartphone,
   Eye,
   EyeOff,
 } from "lucide-react";
@@ -131,11 +132,11 @@ export function Callback() {
       {failed && (
         <>
           <p>
-            Open your latest link in the browser where you requested it. If your
-            address is confirmed, sign in with your password.
+            Try your sign-in method again in the same browser. For email, open
+            the latest link you requested.
           </p>
           <Link className="btn" to="/login">
-            Sign in with password
+            Back to sign in
           </Link>
         </>
       )}
@@ -148,6 +149,9 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
   const fromLink =
     mode === "recover" && new URLSearchParams(query).get("reset") === "1";
   const [reset, setReset] = useState(fromLink),
+    [mobile, setMobile] = useState(false),
+    [number, setNumber] = useState(""),
+    [challenge, setChallenge] = useState(false),
     [show, toggle] = useState(false),
     [useCode, setUseCode] = useState(false),
     [wait, setWait] = useState(mode === "verify" && s.managed ? 60 : 0),
@@ -192,6 +196,12 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
       return () => clearTimeout(id);
     }
   }, [wait]);
+  async function sendText() {
+    if (await act("auth/phone", { phone: number, side, next, signup: join })) {
+      setChallenge(true);
+      setWait(60);
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = Object.fromEntries(new FormData(e.currentTarget));
@@ -234,8 +244,8 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                 : "Find customers, receive job requests and grow your service business."}
             </p>
             <small>
-              This account type is permanent. Use a different verified email or
-              Google identity for the other account type.
+              This account type is permanent. Use a different verified identity
+              for the other account type.
             </small>
           </>
         )}
@@ -251,15 +261,132 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
               </Link>
             ),
         )}
-        {basic && s.google && (
+        {basic && mobile && (
           <>
-            <button
-              className="btn outline"
-              disabled={!s.google || busy}
-              onClick={() => void act("auth/google", { side, next })}
+            <form
+              className="stack"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (challenge)
+                  await act("auth/phone-verify", {
+                    code: new FormData(e.currentTarget).get("code"),
+                  });
+                else await sendText();
+              }}
             >
-              <span className="googleMark">G</span> Continue with Google
+              {challenge ? (
+                <>
+                  <p role="status">
+                    {join
+                      ? "Check " + number + " for a text code."
+                      : "If " +
+                        number +
+                        " is registered, you’ll receive a text code."}
+                  </p>
+                  <label>
+                    SMS code
+                    <input
+                      key="code"
+                      name="code"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6,10}"
+                      maxLength={10}
+                      required
+                    />
+                  </label>
+                  <button className="btn" disabled={busy}>
+                    Verify code <ArrowRight />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || wait > 0}
+                    onClick={() => void sendText()}
+                  >
+                    {wait ? "Resend in " + wait + "s" : "Resend code"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setChallenge(false)}
+                  >
+                    Change number
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label>
+                    Mobile number
+                    <input
+                      key="phone"
+                      name="phone"
+                      type="tel"
+                      autoComplete="tel"
+                      placeholder="+263 77 123 4567"
+                      maxLength={32}
+                      disabled={busy}
+                      value={number}
+                      onChange={(e) => setNumber(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <small>
+                    Enter a Zimbabwean mobile number or include your country
+                    code. We’ll send a one-time code by SMS.
+                  </small>
+                  <button className="btn" disabled={busy}>
+                    Send code <ArrowRight />
+                  </button>
+                </>
+              )}
+            </form>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMobile(false);
+                setChallenge(false);
+              }}
+            >
+              Other sign-in methods
             </button>
+          </>
+        )}
+        {basic && !mobile && (s.google || s.facebook || s.phone) && (
+          <>
+            {s.google && (
+              <button
+                className="btn outline"
+                disabled={busy}
+                onClick={() => void act("auth/google", { side, next })}
+              >
+                <span aria-hidden="true" className="googleMark">
+                  G
+                </span>{" "}
+                Continue with Google
+              </button>
+            )}
+            {s.facebook && (
+              <button
+                className="btn outline"
+                disabled={busy}
+                onClick={() => void act("auth/facebook", { side, next })}
+              >
+                <span aria-hidden="true" className="facebookMark">
+                  f
+                </span>{" "}
+                Continue with Facebook
+              </button>
+            )}
+            {s.phone && (
+              <button
+                className="btn outline"
+                disabled={busy}
+                onClick={() => setMobile(true)}
+              >
+                <Smartphone aria-hidden="true" /> Continue with phone
+              </button>
+            )}
             <div className="divider">Continue with email</div>
           </>
         )}
@@ -292,7 +419,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
                   if the link didn’t bring you back to Basqo.
                 </p>
                 <Link className="btn" to={route(side, "login", next)}>
-                  Sign in with password <ArrowRight />
+                  Back to sign in <ArrowRight />
                 </Link>
               </>
             )}
@@ -307,93 +434,99 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
             </button>
           </>
         )}
-        {login && new URLSearchParams(query).has("updated") && (
+        {!mobile && login && new URLSearchParams(query).has("updated") && (
           <p role="status">Password updated. Sign in with your new password.</p>
         )}
-        <form
-          id="email-form"
-          className="stack"
-          onSubmit={submit}
-          style={waitingForEmail && !useCode ? { display: "none" } : undefined}
-        >
-          {!verify && !fromLink && (
-            <label>
-              Email address
-              <input
-                type="email"
-                autoComplete="email"
-                name="email"
-                required
-                placeholder={
-                  s.privateStage ? "name@example.org" : "you@example.com"
-                }
-                readOnly={reset}
-              />
-            </label>
-          )}
-          {(verify || reset) && !fromLink && (
-            <label>
-              One-time code
-              <input
-                key={sessionStorage.testCode}
-                name="code"
-                autoComplete="one-time-code"
-                inputMode={preview ? "text" : "numeric"}
-                required
-                defaultValue={preview && verify ? sessionStorage.testCode : ""}
-              />
-            </label>
-          )}
-          {(basic || reset) && (
-            <label>
-              {reset ? "New password" : "Password"}
-              <span className="passwordField">
-                <input
-                  name="password"
-                  type={show ? "text" : "password"}
-                  required
-                  autoComplete={login ? "current-password" : "new-password"}
-                  minLength={10}
-                  maxLength={128}
-                  placeholder="At least 10 characters"
-                />
-                <button
-                  type="button"
-                  aria-label={show ? "Hide password" : "Show password"}
-                  onClick={() => toggle(!show)}
-                >
-                  {show ? <EyeOff /> : <Eye />}
-                </button>
-              </span>
-            </label>
-          )}
-          {login && (
-            <details>
-              <summary>Staff sign-in</summary>
+        {!mobile && (
+          <form
+            id="email-form"
+            className="stack"
+            onSubmit={submit}
+            style={
+              waitingForEmail && !useCode ? { display: "none" } : undefined
+            }
+          >
+            {!verify && !fromLink && (
               <label>
-                Authenticator code
-                <input name="otp" inputMode="numeric" />
+                Email address
+                <input
+                  type="email"
+                  autoComplete="email"
+                  name="email"
+                  required
+                  placeholder={
+                    s.privateStage ? "name@example.org" : "you@example.com"
+                  }
+                  readOnly={reset}
+                />
               </label>
-            </details>
-          )}
-          {login && !preview && (
-            <Link to={route(side, "recover", next)}>Forgot password?</Link>
-          )}
-          <button className="btn" disabled={busy}>
-            {verify
-              ? preview
-                ? "Verify"
-                : "Verify code"
-              : join
-                ? "Create account"
-                : recover
-                  ? reset
-                    ? "Update password"
-                    : "Send reset email"
-                  : "Sign in"}
-            <ArrowRight />
-          </button>
-        </form>
+            )}
+            {(verify || reset) && !fromLink && (
+              <label>
+                One-time code
+                <input
+                  key={sessionStorage.testCode}
+                  name="code"
+                  autoComplete="one-time-code"
+                  inputMode={preview ? "text" : "numeric"}
+                  required
+                  defaultValue={
+                    preview && verify ? sessionStorage.testCode : ""
+                  }
+                />
+              </label>
+            )}
+            {(basic || reset) && (
+              <label>
+                {reset ? "New password" : "Password"}
+                <span className="passwordField">
+                  <input
+                    name="password"
+                    type={show ? "text" : "password"}
+                    required
+                    autoComplete={login ? "current-password" : "new-password"}
+                    minLength={10}
+                    maxLength={128}
+                    placeholder="At least 10 characters"
+                  />
+                  <button
+                    type="button"
+                    aria-label={show ? "Hide password" : "Show password"}
+                    onClick={() => toggle(!show)}
+                  >
+                    {show ? <EyeOff /> : <Eye />}
+                  </button>
+                </span>
+              </label>
+            )}
+            {login && (
+              <details>
+                <summary>Staff sign-in</summary>
+                <label>
+                  Authenticator code
+                  <input name="otp" inputMode="numeric" />
+                </label>
+              </details>
+            )}
+            {login && !preview && (
+              <Link to={route(side, "recover", next)}>Forgot password?</Link>
+            )}
+            <button className="btn" disabled={busy}>
+              {verify
+                ? preview
+                  ? "Verify"
+                  : "Verify code"
+                : join
+                  ? "Create account"
+                  : recover
+                    ? reset
+                      ? "Update password"
+                      : "Send reset email"
+                    : "Sign in"}
+              <ArrowRight />
+            </button>
+          </form>
+        )}
         {verify && (
           <>
             <button
@@ -463,6 +596,7 @@ export function Setup({ side }: { side: Side }) {
   const preset = new URLSearchParams(next.split("?")[1] || "");
   const presetCategory = preset.get("category") || "";
   const initial: Values = {
+    phone: me.phone?.startsWith("+263") ? me.phone : "",
     display: me.name === "Basqo member" ? "" : me.name,
     languages: "English",
     mode: "Both",
@@ -613,7 +747,7 @@ export function Setup({ side }: { side: Side }) {
           <LockKeyhole /> Your legal name, email, phone and suburb stay private.
         </small>
         <div className="note">
-          <Mail /> {me.email}
+          {me.email ? <Mail /> : <Smartphone />} {me.email ?? me.phone}
         </div>
         <div className="grid">
           {field("given", "Given names")}

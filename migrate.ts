@@ -49,4 +49,17 @@ if (process.env.LOCAL_DB)
   await pool.query(
     "create table if not exists basqo.fixture_storage(id uuid primary key references public.media_assets,data bytea not null)",
   );
+if (
+  !(
+    await pool.query(
+      "select 1 from information_schema.columns where table_schema='basqo' and table_name='accounts' and column_name='phone'",
+    )
+  ).rowCount
+)
+  await pool.query(
+    readFileSync(
+      "supabase/migrations/20261227121744_phone_identity.sql",
+      "utf8",
+    ),
+  );
 await pool.end();

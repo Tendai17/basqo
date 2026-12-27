@@ -4,11 +4,11 @@ The public site is [basqo.onrender.com](https://basqo.onrender.com/). Sign in or
 
 ## Supabase Auth
 
-1. In [Sign In / Providers](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/auth/providers), enable new email/password signups. Keep Confirm email enabled for verified ownership. Never use email alone to grant access to an existing account. Basqo requires email verification. The server rejects auto-confirmed registration sessions.
+1. In [Sign In / Providers](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/auth/providers), enable new email/password signups. Keep Confirm email enabled for verified ownership. Never use email alone to grant access to an existing account. Email registrations require verification. The server rejects auto-confirmed registration sessions.
 2. In [URL Configuration](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/auth/url-configuration), use `https://basqo.onrender.com` as the Site URL for this project and allow `https://basqo.onrender.com/auth/callback` as an exact redirect. Preserve unrelated redirect entries. For a shared project, keep the existing Site URL and add only the exact Basqo redirect.
 3. Configure [custom SMTP](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/auth/smtp) with a sender verified by its email provider, hostname, TLS port and credentials. The default sender only delivers to team members. Review rate limits before opening registration. Keep credentials in Supabase. The project uses Supabase to send confirmation and recovery mail. Render needs no SMTP key.
 4. The default confirmation and password recovery link templates work with the exact redirect above. Open the latest email in the browser that made the request. Alternatively, include the code variable `{{ .Token }}` in each [template](https://supabase.com/dashboard/project/tuksaoukpzozvmgmoppc/auth/templates). The app accepts both. Link requests retain an encrypted, short-lived sign-in intent for 20 minutes. A reset link opens a new password form with a five-minute deadline.
-5. Optional Google sign-in stays hidden until configured. Copy the redirect URI from the Supabase Google provider panel. For the standard project domain it is `https://tuksaoukpzozvmgmoppc.supabase.co/auth/v1/callback`. Register it exactly with a Google Cloud Web OAuth client and configure the consent screen. Save the credentials only in Supabase, enable the provider, then set GOOGLE_ENABLED=true in Render and deploy.
+5. Follow the [phone, Google and Facebook instructions](authentication.md#phone-google-and-facebook). Basqo detects enabled methods automatically.
 
 ## Runtime
 

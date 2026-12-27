@@ -68,6 +68,7 @@ try {
     ).rowCount,
     2,
   );
+  await c.query(sql("supabase/migrations/20261227121744_phone_identity.sql"));
   await c.query("set local role migration_trial_runtime");
   assert.equal(
     (

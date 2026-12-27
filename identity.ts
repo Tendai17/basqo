@@ -1,4 +1,4 @@
-import { createClient, type Session } from "@supabase/supabase-js";
+import { createClient, type Session, type User } from "@supabase/supabase-js";
 import {
   createCipheriv,
   createDecipheriv,
@@ -13,7 +13,47 @@ import { env, local, privateStage } from "./connection.ts";
 import { wrongPortal, sideOf, allowedReturn, type Side } from "./src/shared.ts";
 
 export const managed = env.IDENTITY_SOURCE === "supabase";
-export const google = managed && env.GOOGLE_ENABLED === "true";
+const unavailable = { google: false, facebook: false, phone: false };
+let discovery: Promise<typeof unavailable> | undefined;
+let refreshAt = 0;
+async function discover() {
+  const response = await fetch(
+    new URL("/auth/v1/settings", env.SUPABASE_URL!),
+    {
+      headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY! },
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    },
+  );
+  if (!response.ok) return unavailable;
+  const settings = await response.json();
+  return {
+    google: settings.external?.google === true,
+    facebook: settings.external?.facebook === true,
+    phone:
+      settings.external?.phone === true && settings.phone_autoconfirm === false,
+  };
+}
+export async function providers() {
+  if (!managed) return unavailable;
+  if (!discovery || Date.now() >= refreshAt) {
+    refreshAt = Date.now() + 30000;
+    discovery = discover().catch(() => unavailable);
+  }
+  return discovery;
+}
+export function phoneNumber(input: unknown) {
+  if (typeof input !== "string" || input.length > 32) return;
+  const number = input
+    .replace(/[ ()-]/g, "")
+    .replace(/^0(7[0-9]{8})$/, "+263$1");
+  return /^\+[1-9][0-9]{7,14}$/.test(number) ? number : undefined;
+}
+function verifiedPhone(user: User) {
+  return user.phone_confirmed_at && user.phone
+    ? phoneNumber("+" + user.phone.replace(/^\+/, ""))
+    : undefined;
+}
 if (
   managed &&
   (privateStage ||
@@ -80,7 +120,9 @@ type Intent = {
   next: string;
   expires: number;
   verifier?: string;
-  google?: boolean;
+  oauth?: "google" | "facebook";
+  phone?: string;
+  signup?: boolean;
   recovery?: boolean;
   resetCode?: string;
   email?: string;
@@ -162,7 +204,8 @@ export async function authenticate(
     intent = readIntent(r);
   const linkReset = resource === "reset" && b.fromLink === true;
   const side =
-    linkReset || ["callback", "verify", "resend"].includes(resource)
+    linkReset ||
+    ["callback", "phone-verify", "verify", "resend"].includes(resource)
       ? intent?.side
       : sideOf(b.side);
   if (!side)
@@ -171,18 +214,52 @@ export async function authenticate(
     );
   const next = allowedReturn(
     side,
-    ["callback", "verify"].includes(resource) ? intent?.next : b.next,
+    ["callback", "phone-verify", "verify"].includes(resource)
+      ? intent?.next
+      : b.next,
   );
   const { auth, verifier } = sdk(
     resource === "callback" || linkReset ? intent?.verifier : undefined,
   );
   const redirectTo = origin + "/auth/callback";
   let session: Session | null = null;
-  if (resource === "google") {
-    if (!google) throw new IdentityFailure("Google sign-in is not configured.");
+  if (resource === "phone") {
+    if (!(await providers()).phone)
+      throw new IdentityFailure("Phone sign-in is unavailable.");
+    const phone = phoneNumber(b.phone);
+    if (!phone)
+      throw new IdentityFailure(
+        "Enter a mobile number with its country code, for example +263 77 123 4567.",
+      );
+    const signup = b.signup === true;
+    const { error } = await auth.signInWithOtp({
+      phone,
+      options: { shouldCreateUser: signup, channel: "sms" },
+    });
+    if (
+      error &&
+      !["user_not_found", "otp_disabled", "signup_disabled"].includes(
+        error.code || "",
+      )
+    )
+      throw new IdentityFailure(
+        error.status === 429
+          ? "Wait before requesting another code."
+          : "Could not send a text. Check your number and try again later.",
+      );
+    remember(res, side, next, { phone, signup, expires: Date.now() + 600000 });
+    return { sent: true };
+  }
+  if (resource === "google" || resource === "facebook") {
+    if (!(await providers())[resource])
+      throw new IdentityFailure("This sign-in method is unavailable.");
     const { data, error } = await auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo, skipBrowserRedirect: true },
+      provider: resource,
+      options: {
+        redirectTo,
+        skipBrowserRedirect: true,
+        scopes: resource === "facebook" ? "email" : undefined,
+      },
     });
     if (
       error ||
@@ -190,11 +267,26 @@ export async function authenticate(
       !verifier() ||
       new URL(data.url).origin !== new URL(env.SUPABASE_URL!).origin
     )
-      throw new IdentityFailure("Google sign-in is unavailable.");
-    remember(res, side, next, { google: true, verifier: verifier() });
+      throw new IdentityFailure("This sign-in method is unavailable.");
+    remember(res, side, next, { oauth: resource, verifier: verifier() });
     return { external: data.url };
   }
-  if (resource === "callback") {
+  if (resource === "phone-verify") {
+    if (!intent?.phone || !(await providers()).phone)
+      throw new IdentityFailure("Request a new text code.");
+    const token = z
+      .string()
+      .trim()
+      .regex(/^\d{6,10}$/)
+      .parse(b.code);
+    session = (
+      await auth.verifyOtp({ phone: intent.phone, token, type: "sms" })
+    ).data.session;
+    if (!session)
+      throw new IdentityFailure(
+        "Invalid or expired text code. Try again or request another code.",
+      );
+  } else if (resource === "callback") {
     if (!intent?.verifier)
       throw new IdentityFailure(
         "This link expired or belongs to another browser. Try signing in or request a new link.",
@@ -328,9 +420,26 @@ export async function authenticate(
   const {
     data: { user },
   } = await auth.getUser(session.access_token);
-  if (!user?.email_confirmed_at || !user.email)
-    throw new IdentityFailure(denied);
-  const email = user.email.toLowerCase();
+  if (!user || user.id !== session.user.id) throw new IdentityFailure(denied);
+  const sms = resource === "phone-verify";
+  const phone = sms ? verifiedPhone(user) : null;
+  const email =
+    !sms && user.email_confirmed_at ? user.email?.toLowerCase() : null;
+  if (
+    sms
+      ? !phone || phone !== intent?.phone
+      : !email ||
+        (resource === "callback" &&
+          intent?.oauth &&
+          !user.identities?.some((i) => i.provider === intent.oauth))
+  ) {
+    await auth.signOut({ scope: "local" });
+    throw new IdentityFailure(
+      sms
+        ? denied
+        : "A verified email from the selected sign-in method is required.",
+    );
+  }
   // Only a verified identity may consume a server-recorded registration.
   // Login and recovery alone cannot create a membership.
   const pending = (
@@ -340,18 +449,20 @@ export async function authenticate(
   ).rows[0];
   const selected =
     pending?.side ??
-    (resource === "join" || (resource === "callback" && intent?.google)
+    (resource === "join" ||
+    (resource === "callback" && intent?.oauth) ||
+    (sms && intent?.signup)
       ? side
       : undefined);
   if (selected && selected === side)
     await c.query(
-      "insert into accounts(auth_subject,email,name,verified,marketplace_role,preferred_portal) values($1,$2,'Basqo member',true,$3,$3) on conflict do nothing",
-      [user.id, email, selected],
+      "insert into accounts(auth_subject,email,phone,name,verified,marketplace_role,preferred_portal) values($1,$2,$4,'Basqo member',true,$3,$3) on conflict do nothing",
+      [user.id, email, selected, phone],
     );
   const account = (
     await c.query(
-      "select id,role,mfa,marketplace_role from accounts where auth_subject=$1 and active and email=$2 for update",
-      [user.id, email],
+      "select id,role,mfa,marketplace_role from accounts where auth_subject=$1 and active and (email=$2 or phone=$3) for update",
+      [user.id, email, phone],
     )
   ).rows[0];
   const registered = account?.marketplace_role || pending?.side;
@@ -401,7 +512,7 @@ export async function checkSession(
 ) {
   const row = (
     await c.query(
-      "select auth_subject,auth_tokens,a.email from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and active and (role is null or (s.staff and a.mfa is not null)) for update of s",
+      "select auth_subject,auth_tokens,a.email,a.phone from sessions s join accounts a on a.id=s.uid where s.id=$1 and expires>now() and active and (role is null or (s.staff and a.mfa is not null)) for update of s",
       [id],
     )
   ).rows[0];
@@ -412,9 +523,12 @@ export async function checkSession(
   if (
     error ||
     !data.session ||
-    data.user?.id !== row.auth_subject ||
-    data.user?.email?.toLowerCase() !== row.email ||
-    !data.user?.email_confirmed_at
+    !data.user ||
+    data.user.id !== row.auth_subject ||
+    (row.email
+      ? data.user.email?.toLowerCase() !== row.email ||
+        !data.user.email_confirmed_at
+      : !row.phone || verifiedPhone(data.user) !== row.phone)
   )
     return false;
   if (logout) {

@@ -2,7 +2,7 @@
 
 [Open Basqo on Render](https://basqo.onrender.com/) · [Portal and sign-in setup](docs/auth-setup.md)
 
-Sign in with your own Supabase email and password. This deployment uses a separate PostgreSQL schema for real accounts. Preview credentials, codes and records are isolated. The free Render service may need a minute to wake up.
+Use email and password or an enabled [phone, Google or Facebook sign-in method](docs/authentication.md#phone-google-and-facebook). This deployment uses a separate PostgreSQL schema for real accounts. Preview credentials, codes and records are isolated. The free Render service may need a minute to wake up.
 
 Standalone full-stack marketplace for Zimbabwe. Use Node 24 and run commands from the repository root. Deployment is manual from main.
 

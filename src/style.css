@@ -611,6 +611,9 @@ details {
     padding: 8px 12px;
     min-height: 40px;
   }
+  body:has(.loginPanel) .market .mobileNav {
+    display: none;
+  }
   nav {
     position: fixed;
     bottom: 0;
@@ -855,6 +858,15 @@ details {
   opacity: 1;
   background: #f7f7f9;
   color: var(--sub);
+}
+.facebookMark {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  color: white;
+  background: #0866ff;
+  font: bold 20px/23px Arial;
+  text-align: center;
 }
 .googleMark {
   color: #365cb6;
