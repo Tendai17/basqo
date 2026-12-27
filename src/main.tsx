@@ -1,3 +1,13 @@
+import { Separate, Claim } from "./Separate";
+import {
+  PublicLayout,
+  ClientLayout,
+  ProviderLayout,
+  PublicQuick,
+  Hub,
+  activity,
+} from "./Portals";
+import { wrongPortal } from "./shared";
 import {
   QuickJob,
   QuickEditor,
@@ -32,7 +42,6 @@ import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
   Link,
-  NavLink,
   useLocation,
   useNavigate,
 } from "react-router-dom";
@@ -52,11 +61,8 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Home,
-  Compass,
   Plus,
   BriefcaseBusiness,
-  UserRound,
   ArrowUpRight,
   ArrowRight,
   ArrowLeft,
@@ -65,7 +71,6 @@ import {
   FileText,
   Zap,
   ChevronRight,
-  Bell,
   Sparkles,
   Bookmark,
   MapPin,
@@ -114,7 +119,7 @@ type State = {
   me:
     | (Person & {
         onboarding: DraftData;
-        preferred_portal: Side | null;
+        marketplace_role: Side;
         email: string;
         verified: boolean;
         role: string;
@@ -132,6 +137,7 @@ type State = {
   offers: Offer[];
   reviews: { body: string; rating: number; subject: string }[];
   saved: string[];
+  favorites: string[];
   reviewed: string[];
   blocks: string[];
   notices: {
@@ -355,9 +361,9 @@ const ways = [
     FileText,
   ],
   [
-    "Find help today",
+    "Quick Jobs",
     "Get time-limited offers from available people.",
-    "/jobs/new/quick",
+    "/quick-jobs",
     Zap,
   ],
 ] as const;
@@ -428,6 +434,9 @@ function Welcome() {
             </button>
           </form>
           <div className="actions">
+            <A to="/quick-jobs">
+              <Zap /> Quick Jobs
+            </A>
             <A to="/jobs/new" tone="dark">
               <Plus /> Post a job
             </A>
@@ -594,7 +603,7 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
         <Link to="/categories">
           All categories <ArrowUpRight />
         </Link>
-        {jobs ? (
+        {jobs || s.me?.marketplace_role === "provider" ? (
           <>
             <A to="/work">Provider dashboard</A>
             <A to={offer} tone="outline">
@@ -612,9 +621,11 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
             >
               Browse providers
             </A>
-            <A tone="outline" to={offer}>
-              List a service
-            </A>
+            {!s.me && (
+              <A tone="outline" to={offer}>
+                List a service
+              </A>
+            )}
           </>
         )}
       </div>
@@ -664,14 +675,23 @@ function Browse({ jobs = false }: { jobs?: boolean }) {
               <h3>No {jobs ? "jobs" : "services"} found</h3>
               <p>
                 Try another area or category, or{" "}
-                {jobs ? "publish a service" : "post a job"}.
+                {jobs || s.me?.marketplace_role === "provider"
+                  ? "publish a service"
+                  : "post a job"}
+                .
               </p>
               <A
                 to={
-                  jobs ? offer : get("q") || filterCategory ? hire : "/jobs/new"
+                  jobs || s.me?.marketplace_role === "provider"
+                    ? offer
+                    : get("q") || filterCategory
+                      ? hire
+                      : "/jobs/new"
                 }
               >
-                {jobs ? "List a service" : "Post a job"}
+                {jobs || s.me?.marketplace_role === "provider"
+                  ? "List a service"
+                  : "Post a job"}
               </A>
             </Empty>
           )}
@@ -1140,7 +1160,8 @@ function Listing({ p }: { p: Post }) {
             <Empty>This listing is {p.status}.</Empty>
           ) : !me ? (
             <Gate role={service ? "client" : "provider"} />
-          ) : !me.verified ? (
+          ) : me.marketplace_role !==
+            (service ? "client" : "provider") ? null : !me.verified ? (
             <Gate role={service ? "client" : "provider"} />
           ) : service ? (
             !me.client ? (
@@ -1509,6 +1530,8 @@ function Gate({ role }: { role?: Side }) {
   const {
     s: { me },
   } = useApp();
+  if (me && role && role !== me.marketplace_role)
+    return <Navigate replace to={homeFor(me.marketplace_role)} />;
   const action = (mode: string) =>
     role
       ? route(role, mode, location.pathname + location.search)
@@ -1533,7 +1556,7 @@ function Gate({ role }: { role?: Side }) {
       {!me ? (
         <div className="actions">
           <A to={action("login")}>Sign in</A>
-          <A to={action("join")} tone="outline">
+          <A to={action("signup")} tone="outline">
             Join free
           </A>
         </div>
@@ -1545,10 +1568,18 @@ function Gate({ role }: { role?: Side }) {
     </div>
   );
 }
-function Orders({ provider }: { provider?: boolean }) {
+function Orders({
+  provider,
+  active,
+}: {
+  provider?: boolean;
+  active?: boolean;
+}) {
   const { s } = useApp(),
     orders = s.orders.filter(
-      (o) => provider === undefined || (o.provider === s.me?.id) === provider,
+      (o) =>
+        (!active || !["completed", "cancelled"].includes(o.status)) &&
+        (provider === undefined || (o.provider === s.me?.id) === provider),
     );
   return (
     <div className="stack">
@@ -1570,7 +1601,7 @@ function Orders({ provider }: { provider?: boolean }) {
     </div>
   );
 }
-function ProviderSkills({ profile }: { profile: Profile }) {
+export function ProviderSkills({ profile }: { profile: Profile }) {
   const { act, busy, s } = useApp();
   const [editing, setEditing] = useState(false);
   const hasDraft = !!s.me?.onboarding?.providerDraft;
@@ -1643,7 +1674,7 @@ function ProviderSkills({ profile }: { profile: Profile }) {
   );
 }
 function Dashboard({ work }: { work: boolean }) {
-  const { act, s } = useApp(),
+  const { s } = useApp(),
     me = s.me!,
     side = work ? "provider" : "client";
   const current = work ? me.provider : me.client;
@@ -1664,10 +1695,6 @@ function Dashboard({ work }: { work: boolean }) {
         )
         .slice(0, 4)
     : [];
-  useEffect(() => {
-    if (me.preferred_portal !== side)
-      void act("profile/" + side + "/prefer", {});
-  }, [side]);
   return (
     <Page
       wide
@@ -1697,31 +1724,39 @@ function Dashboard({ work }: { work: boolean }) {
             </A>
           </>
         )}
-        <A
-          tone="outline"
-          to={
-            work
-              ? me.client
-                ? "/hire"
-                : "/join/client"
-              : me.provider
-                ? "/work"
-                : "/join/provider"
-          }
-        >
-          {work
-            ? me.client
-              ? "Client portal"
-              : "Also hire"
-            : me.provider
-              ? "Provider portal"
-              : "Also offer services"}
-        </A>
         <A tone="outline" to={"/join/" + (work ? "provider" : "client")}>
           Edit profile
         </A>
       </div>
+      <Link className="shortcut" to={"/" + side + "/quick-jobs"}>
+        <Zap />
+        <div className="grow">
+          <b>Quick Jobs</b>
+          <small>
+            {work
+              ? "Availability and incoming requests"
+              : "Find help now and compare offers"}
+          </small>
+        </div>
+        {activity(s) > 0 && <strong>{activity(s)} live</strong>}
+        <ChevronRight />
+      </Link>
       <div className="portalLinks">
+        {work ? (
+          <>
+            <Link to="/provider/services">My services</Link>
+            <Link to="/provider/proposals">Proposals</Link>
+            <Link to="/provider/work">My work</Link>
+            <Link to="/join/provider">Edit portfolio</Link>
+          </>
+        ) : (
+          <>
+            <Link to="/services">Explore services</Link>
+            <Link to="/client/jobs">My jobs</Link>
+            <Link to="/jobs/new/standard">Post a standard job</Link>
+            <Link to="/saved">Saved providers</Link>
+          </>
+        )}
         <Link to="/inbox">
           <MessageCircle /> Inbox{" "}
           {s.notices.some((x) => !x.seen) &&
@@ -1819,8 +1854,59 @@ function Dashboard({ work }: { work: boolean }) {
           </div>
         </>
       )}
-      <h2>Agreements</h2>
-      <Orders provider={work} />
+      <h2>Active agreements</h2>
+      <Orders provider={work} active />
+      <details className="card">
+        <summary>
+          {work ? "Earnings records" : "Payment records"} · {s.orders.length}
+        </summary>
+        <small>
+          Reported directly by participants. Basqo does not process payments.
+        </small>
+        {s.orders.map((o) => (
+          <Link className="between" key={o.id} to={"/orders/" + o.id}>
+            {o.terms.title} · {money(o.terms.cents)} <small>{o.payment}</small>
+          </Link>
+        ))}
+      </details>
+      <details className="card">
+        <summary>Completed jobs and reviews</summary>
+        {s.orders
+          .filter((o) => o.status === "completed")
+          .map((o) => (
+            <Link key={o.id} className="between" to={"/orders/" + o.id}>
+              {o.terms.title}
+              <ChevronRight />
+            </Link>
+          ))}
+        <Reviews uid={me.id} />
+      </details>
+      <Link to="/account">Account settings</Link>
+      {work ? (
+        <small>
+          Provider profile complete ·{" "}
+          {me.provider.portfolio
+            ? "Portfolio added"
+            : "Add portfolio details from Edit portfolio"}
+        </small>
+      ) : (
+        <>
+          <h2>Incoming proposals and negotiations</h2>
+          <Cards
+            posts={s.posts.filter(
+              (p) =>
+                p.owner === me.id &&
+                s.offers.some(
+                  (o) =>
+                    o.post === p.id &&
+                    o.status === "pending" &&
+                    Date.parse(o.expires) > s.now,
+                ),
+            )}
+          />
+        </>
+      )}
+
       {work && (
         <>
           <h2>Requests and proposals</h2>
@@ -1846,29 +1932,26 @@ function Account() {
   const { s } = useApp(),
     me = s.me!;
   return (
-    <Page
-      title={(me.preferred_portal && me[me.preferred_portal]?.name) || me.name}
-      sub={me.email}
-    >
+    <Page title={me[me.marketplace_role]?.name || me.name} sub={me.email}>
+      {!me[me.marketplace_role] && me.verified && <Claim />}
       <AlertSettings />
       <div className="card stack">
         {!me.verified ? (
           <A to="/verify">Confirm your account</A>
         ) : (
           <>
-            <A to={me.client ? "/hire" : "/join/client"}>
-              {me.client
-                ? "Client portal"
-                : me.onboarding.clientDraft
-                  ? "Resume client setup"
-                  : "Also hire"}
+            <span className="pill">
+              {me.marketplace_role === "client"
+                ? "Client account"
+                : "Provider account"}
+            </span>
+            <A to={homeFor(me.marketplace_role)}>Dashboard</A>
+            <A tone="outline" to={"/join/" + me.marketplace_role}>
+              {me[me.marketplace_role] ? "Edit profile" : "Complete profile"}
             </A>
-            <A tone="outline" to={me.provider ? "/work" : "/join/provider"}>
-              {me.provider
-                ? "Provider portal"
-                : me.onboarding.providerDraft
-                  ? "Resume provider setup"
-                  : "Also offer services"}
+            <A tone="outline" to="/quick-jobs">
+              <Zap />
+              Quick Jobs
             </A>
           </>
         )}
@@ -2019,12 +2102,86 @@ function Screen() {
     { me } = s,
     [section, id, edit] = location.pathname.slice(1).split("/"),
     q = new URLSearchParams(location.search);
+  if (me && !me.marketplace_role) return <Separate />;
   if (!section && s.managed && q.has("code")) return <Callback />;
-  if (!section) return <Welcome />;
+  const side = me?.marketplace_role;
+  if (!section)
+    return side ? <Navigate replace to={homeFor(side)} /> : <Welcome />;
+  if (
+    section === "quick-jobs" ||
+    (["client", "provider"].includes(section) && id === "quick-jobs")
+  ) {
+    if (!me)
+      return section === "quick-jobs" ? (
+        <PublicQuick />
+      ) : (
+        <Navigate
+          replace
+          to={route(section as Side, "login", location.pathname)}
+        />
+      );
+    if (section !== side)
+      return <Navigate replace to={"/" + side + "/quick-jobs"} />;
+    if (!me.verified || !me[side!]) return <Gate role={side} />;
+    return <Hub side={side!} />;
+  }
+  if (
+    side &&
+    ((side === "client" &&
+      (["provider", "work", "me"].includes(section) ||
+        (section === "jobs" && !id))) ||
+      (side === "provider" &&
+        (["client", "hire"].includes(section) ||
+          (section === "jobs" && id === "new"))) ||
+      (["join", "signup", "enter", "login", "verify", "recover"].includes(
+        section,
+      ) &&
+        id !== side))
+  )
+    return <Navigate replace to={homeFor(side)} />;
+  if ((section === "client" || section === "provider") && !side)
+    return <Gate role={section} />;
+  if (side && section === side) {
+    if (!me?.[side]) return <Gate role={side} />;
+    const own = s.posts.filter((p) => p.owner === me.id);
+    if (side === "client" && id === "jobs")
+      return (
+        <Page wide title="My jobs">
+          <A to="/jobs/new/standard">Post a job</A>
+          <Cards posts={own} />
+        </Page>
+      );
+    if (side === "provider" && id === "services")
+      return (
+        <Page wide title="My services">
+          <A to="/me/services/new">List a service</A>
+          <Cards posts={own} />
+        </Page>
+      );
+    if (side === "provider" && id === "proposals")
+      return (
+        <Page wide title="Proposals">
+          <Cards
+            posts={s.posts.filter(
+              (p) =>
+                p.target === me.id || s.offers.some((o) => o.post === p.id),
+            )}
+          />
+        </Page>
+      );
+    if (side === "provider" && id === "work")
+      return (
+        <Page title="My work">
+          <Link to="/provider/proposals">Proposals</Link>
+          <Orders provider />
+        </Page>
+      );
+    return <Navigate replace to={homeFor(side)} />;
+  }
   if (info[section])
     return (
       <Page title={info[section][0]} sub={info[section][1]}>
-        {section === "how-it-works" ? (
+        {section === "how-it-works" && side !== "provider" ? (
           <Ways />
         ) : (
           section === "help" && <A to="/account">Account</A>
@@ -2044,6 +2201,7 @@ function Screen() {
         }
       >
         <Directory
+          side={side}
           community={s.people.map((person) => person.provider.skills)}
           services={s.posts
             .filter(
@@ -2054,18 +2212,30 @@ function Screen() {
       </Page>
     );
   if (section === "auth" && id === "callback") return <Callback />;
-  if (["login", "join", "verify", "recover", "enter"].includes(section)) {
+  if (
+    ["login", "join", "signup", "verify", "recover", "enter"].includes(section)
+  ) {
     const side = sideOf(id);
     if (!side) {
       if (section === "verify" && me?.verified)
         return <Navigate to="/account" replace />;
       return <Choices mode={section === "enter" ? "login" : section} />;
     }
+    if (section === "join" && !me)
+      return (
+        <Navigate replace to={route(side, "signup", q.get("next") || "")} />
+      );
     if (section === "enter") return <Enter side={side} />;
-    if (section === "join" && me?.verified) return <Setup side={side} />;
+    if (section === "join" && me?.verified)
+      return (
+        <>
+          {!me[side] && <Claim />}
+          <Setup side={side} />
+        </>
+      );
     if (me && section !== "recover" && (me.verified || section !== "verify"))
       return <Enter side={side} />;
-    return <Auth mode={section} side={side} />;
+    return <Auth mode={section === "join" ? "signup" : section} side={side} />;
   }
   if (section === "people") {
     const keywords = q.get("q")?.trim().toLowerCase() || "";
@@ -2164,7 +2334,14 @@ function Screen() {
                 />
                 {me && me.id !== id && (
                   <>
-                    {q.get("job") && (
+                    {me.marketplace_role === "client" && (
+                      <Action path="favorite" data={{ id }}>
+                        {s.favorites.includes(id)
+                          ? "Remove saved provider"
+                          : "Save provider"}
+                      </Action>
+                    )}
+                    {me.marketplace_role === "client" && q.get("job") && (
                       <Action
                         path="invite"
                         data={{ id: q.get("job"), target: id }}
@@ -2196,6 +2373,13 @@ function Screen() {
   }
   if (section === "services" || section === "jobs") {
     if (!id) return <Browse jobs={section === "jobs"} />;
+    if (section === "services" && id === "new")
+      return (
+        <Navigate
+          replace
+          to={side === "client" ? "/services" : "/me/services/new"}
+        />
+      );
     if (id === "new" && !edit)
       return (
         <Page
@@ -2260,7 +2444,7 @@ function Screen() {
         title="Documents"
         sub="Open a brief, proposal or agreement to download its PDF."
       >
-        <A to="/jobs/new/standard">New draft brief</A>
+        {me.client && <A to="/jobs/new/standard">New draft brief</A>}
         {me.client && (
           <Suspense fallback="Loading…">
             <Legacy save={(d) => void act("jobs", d, "/jobs/:id")} />
@@ -2279,40 +2463,58 @@ function Screen() {
   if (section === "saved")
     return (
       <Page title="Saved listings">
+        {me.client && (
+          <>
+            <h2>Saved providers</h2>
+            {s.people
+              .filter((p) => s.favorites.includes(p.id))
+              .map((p) => (
+                <Link key={p.id} to={"/people/" + p.id}>
+                  {p.name} · {p.provider.category}
+                </Link>
+              ))}
+          </>
+        )}
         <Cards posts={s.posts.filter((x) => s.saved.includes(x.id))} />
       </Page>
     );
   if (section === "staff") return <Staff />;
   if (["inbox", "notifications"].includes(section))
     return (
-      <Page title="Inbox">
+      <Page title={section === "inbox" ? "Messages" : "Notifications"}>
         <div className="stack">
-          {s.notices.length ? (
+          {section === "notifications" &&
+            (s.notices.length ? (
+              <>
+                <Action path="read">
+                  <Check /> Mark all read
+                </Action>
+                {s.notices.map((n) => (
+                  <Link className="card" key={n.id} to={n.path}>
+                    {n.seen ? "" : "● "}
+                    {n.body}
+                    <small>{date(n.created)}</small>
+                  </Link>
+                ))}
+              </>
+            ) : (
+              <Empty>No notifications yet.</Empty>
+            ))}
+          {section === "inbox" && (
             <>
-              <Action path="read">
-                <Check /> Mark all read
-              </Action>
-              {s.notices.map((n) => (
-                <Link className="card" key={n.id} to={n.path}>
-                  {n.seen ? "" : "● "}
-                  {n.body}
-                  <small>{date(n.created)}</small>
-                </Link>
-              ))}
+              <Link to="/notifications">Notifications</Link>
+              <h2>Conversations</h2>
+              <Orders />
+              <Cards
+                posts={s.posts.filter(
+                  (p) =>
+                    p.target &&
+                    p.status !== "filled" &&
+                    [p.target, p.owner].includes(me.id),
+                )}
+              />
             </>
-          ) : (
-            <Empty>No notifications yet.</Empty>
           )}
-          <h2>Conversations</h2>
-          <Orders />
-          <Cards
-            posts={s.posts.filter(
-              (p) =>
-                p.target &&
-                p.status !== "filled" &&
-                [p.target, p.owner].includes(me.id),
-            )}
-          />
         </div>
       </Page>
     );
@@ -2325,13 +2527,6 @@ function Screen() {
     </Page>
   );
 }
-const nav = [
-  ["/", "Home", Home],
-  ["/services", "Explore", Compass],
-  ["/jobs/new", "Post a job", Plus],
-  ["/jobs", "Find work", BriefcaseBusiness],
-  ["/account", "Account", UserRound],
-] as const;
 function App() {
   const loc = useLocation(),
     go = useNavigate(),
@@ -2352,6 +2547,23 @@ function App() {
     events.onopen = events.onmessage = () => void cache.invalidateQueries();
     return () => events.close();
   }, [s?.me?.id]);
+  useEffect(() => {
+    const reset = (e: StorageEvent) => {
+      if (e.key === "basqo-session") {
+        cache.clear();
+        location.replace("/");
+      }
+    };
+    const restore = (e: PageTransitionEvent) => {
+      if (e.persisted) location.reload();
+    };
+    addEventListener("storage", reset);
+    addEventListener("pageshow", restore);
+    return () => {
+      removeEventListener("storage", reset);
+      removeEventListener("pageshow", restore);
+    };
+  }, []);
   async function act(path: string, data: Data = {}, to?: string) {
     if (busy) return false;
     setBusy(true);
@@ -2382,6 +2594,19 @@ function App() {
         sessionStorage.removeItem("testCode");
         cache.removeQueries({ predicate: (q) => q.queryKey[0] !== "state" });
       }
+      if (path === "auth/logout" || path === "close") {
+        cache.clear();
+        sessionStorage.clear();
+        localStorage.setItem("basqo-session", crypto.randomUUID());
+        window.location.replace("/");
+        return true;
+      }
+      if (
+        path === "auth/login" ||
+        path === "auth/verify" ||
+        path === "auth/callback"
+      )
+        localStorage.setItem("basqo-session", crypto.randomUUID());
       await cache.invalidateQueries();
       if (to) go(to.replace(":id", result.id));
       return true;
@@ -2399,50 +2624,31 @@ function App() {
   const me = s?.me;
   return (
     <>
-      <header>
-        <div className="bar">
-          <Logo />
-          <nav>
-            {nav.map(([url, label, I]) => (
-              <NavLink key={url} to={url} end>
-                <I />
-                {label}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="actions">
-            {me ? (
-              <>
-                <Link aria-label="Inbox" className="bell" to="/inbox">
-                  <Bell />
-                  {s.notices.some((n) => !n.seen) && <i />}
-                </Link>
-                {me.preferred_portal && me[me.preferred_portal] && (
-                  <Link
-                    className="portalShortcut"
-                    to={homeFor(me.preferred_portal)}
-                  >
-                    {me.preferred_portal === "client"
-                      ? "Client portal"
-                      : "Provider portal"}
-                  </Link>
-                )}
-                <A to="/account">
-                  <UserRound /> Account
-                </A>
-              </>
-            ) : (
-              <>
-                <Link to="/login">Sign in</Link>
-                <A to="/join">Join free</A>
-              </>
-            )}
-          </div>
-        </div>
-      </header>
+      {s &&
+        (!me || me.marketplace_role) &&
+        (me?.marketplace_role === "client" ? (
+          <ClientLayout s={s} />
+        ) : me?.marketplace_role === "provider" ? (
+          <ProviderLayout s={s} />
+        ) : (
+          <PublicLayout s={s} />
+        ))}
       {error && (
         <div className="toast" role="alert">
           {error}
+          {(["client", "provider"] as const).map(
+            (side) =>
+              error === wrongPortal(side) && (
+                <Link
+                  style={{ color: "#dfff78" }}
+                  key={side}
+                  to={"/login/" + side}
+                >
+                  {" "}
+                  Open {side} sign in
+                </Link>
+              ),
+          )}
           <button onClick={() => setError("")}>Dismiss</button>
         </div>
       )}
@@ -2458,7 +2664,7 @@ function App() {
         )}
         {s ? (
           <C.Provider value={{ s, act, busy, error }}>
-            {me && <LiveNotices key={me.id} />}
+            {me?.marketplace_role && <LiveNotices key={me.id} />}
             <Screen key={loc.key} />
           </C.Provider>
         ) : (

@@ -19,6 +19,7 @@ import {
   categories,
   allowedReturn,
   homeFor,
+  wrongPortal,
   type Side,
   type Profile,
 } from "./shared";
@@ -50,7 +51,7 @@ function RoleIcon({ side }: { side: Side }) {
   );
 }
 export function Choices({
-  mode = "join",
+  mode = "signup",
   home = false,
 }: {
   mode?: string;
@@ -58,13 +59,14 @@ export function Choices({
 }) {
   const { s } = useApp();
   const next = new URLSearchParams(useLocation().search).get("next") || "";
+  if (s.me) return <Navigate replace to={homeFor(s.me.marketplace_role)} />;
   const options = (
     <div className={"choices " + (home ? "inlineChoices" : "")}>
       {(["client", "provider"] as const).map((side) => (
         <Link
           key={side}
           className="card row choice"
-          to={s.me ? route(side, "enter", next) : route(side, mode, next)}
+          to={route(side, mode === "join" ? "signup" : mode, next)}
         >
           <RoleIcon side={side} />
           <div className="grow">
@@ -77,23 +79,17 @@ export function Choices({
     </div>
   );
   if (home) return options;
-  const joining = mode === "join";
+  const joining = mode === "join" || mode === "signup";
   return (
     <Page
-      title={
-        s.me
-          ? "Choose your portal"
-          : joining
-            ? "Join Basqo"
-            : "Sign in to Basqo"
-      }
-      sub="Choose where to start. You can use both portals with one account."
+      title={joining ? "Join Basqo" : "Sign in to Basqo"}
+      sub="Choose your account type. Hiring and offering services require separate verified accounts."
     >
       {options}
       {!s.me && (
         <p className="formFoot">
           {joining ? "Already a member?" : "New to Basqo?"}{" "}
-          <Link to={(joining ? "/login" : "/join") + location.search}>
+          <Link to={(joining ? "/login" : "/signup") + location.search}>
             {joining ? "Sign in" : "Join free"}
           </Link>
         </p>
@@ -105,6 +101,8 @@ export function Enter({ side }: { side: Side }) {
   const { s } = useApp(),
     next = useNext(side);
   if (!s.me) return <Navigate replace to={route(side, "login", next)} />;
+  if (s.me.marketplace_role !== side)
+    return <Navigate replace to={homeFor(s.me.marketplace_role)} />;
   if (!s.me.verified)
     return <Navigate replace to={route(side, "verify", next)} />;
   return (
@@ -145,7 +143,7 @@ export function Callback() {
   );
 }
 export function Auth({ mode, side }: { mode: string; side: Side }) {
-  const { s, act, busy } = useApp();
+  const { s, act, busy, error } = useApp();
   const query = useLocation().search;
   const fromLink =
     mode === "recover" && new URLSearchParams(query).get("reset") === "1";
@@ -154,7 +152,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     [useCode, setUseCode] = useState(false),
     [wait, setWait] = useState(mode === "verify" && s.managed ? 60 : 0),
     [sent, setSent] = useState(false);
-  const join = mode === "join",
+  const join = mode === "signup",
     login = mode === "login",
     verify = mode === "verify",
     recover = mode === "recover",
@@ -184,7 +182,9 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
         ? "Check your email"
         : "Reset your password"
       : join
-        ? "Join as a " + label(side).toLowerCase()
+        ? side === "client"
+          ? "Find the right person for the job."
+          : "Turn your skills into opportunities."
         : label(side) + " sign in";
   useEffect(() => {
     if (wait > 0) {
@@ -202,7 +202,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
     }
     const dest = join ? "verify" : recover ? "login" : "enter";
     await act(
-      "auth/" + (reset ? "reset" : mode),
+      "auth/" + (reset ? "reset" : join ? "join" : mode),
       data,
       reset ? route(side, dest) + "?updated=1" : route(side, dest, next),
     );
@@ -220,12 +220,37 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
           <Link
             to={"/" + mode + (next ? "?next=" + encodeURIComponent(next) : "")}
           >
-            <ArrowLeft /> Change side
+            <ArrowLeft /> Account types
           </Link>
         )}
       </aside>
       <section className="card stack loginPanel">
         <h1>{heading}</h1>
+        {join && (
+          <>
+            <p>
+              {side === "client"
+                ? "Hire skilled professionals and get things done across Zimbabwe."
+                : "Find customers, receive job requests and grow your service business."}
+            </p>
+            <small>
+              This account type is permanent. Use a different verified email or
+              Google identity for the other account type.
+            </small>
+          </>
+        )}
+        {(["client", "provider"] as const).map(
+          (dest) =>
+            error === wrongPortal(dest) && (
+              <Link
+                key={dest}
+                className="btn outline"
+                to={route(dest, "login")}
+              >
+                {label(dest)} sign in
+              </Link>
+            ),
+        )}
         {basic && s.google && (
           <>
             <button
@@ -398,7 +423,7 @@ export function Auth({ mode, side }: { mode: string; side: Side }) {
         {basic ? (
           <p className="formFoot">
             {join ? "Already a member?" : "New to Basqo?"}{" "}
-            <Link to={route(side, join ? "login" : "join", next)}>
+            <Link to={route(side, join ? "login" : "signup", next)}>
               {join ? "Sign in" : "Join free"}
             </Link>
           </p>

@@ -163,6 +163,8 @@ export function homeFor(side: Side) {
 // Navigation only. Authorization is always rechecked on the server.
 export function allowedReturn(side: Side, value: unknown) {
   if (typeof value !== "string") return "";
+  if (value === "/" + side + "/quick-jobs" || value === "/quick-jobs")
+    return "/" + side + "/quick-jobs";
   const editor =
     side === "provider" ? "/me/services/new" : "/jobs/new/standard";
   if (value.startsWith(editor + "?") && value.length <= 1200) {
@@ -179,4 +181,14 @@ export function allowedReturn(side: Side, value: unknown) {
       ? /^\/(?:jobs\/new(?:\/(?:standard|quick))?|services\/[a-f0-9-]{36}|people|documents)$/
       : /^\/(?:me\/services\/new|jobs\/[a-f0-9-]{36}|jobs)$/;
   return common.test(value) || specific.test(value) ? value : "";
+}
+
+export function wrongPortal(side: Side) {
+  return (
+    "This account is registered as a " +
+    side +
+    ". Please sign in through the " +
+    side +
+    " portal."
+  );
 }

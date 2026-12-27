@@ -16,6 +16,7 @@ async function setup(ctx: BrowserContext, provider: boolean) {
   };
   const { code } = await call("auth/join", {
     name: "Tester",
+    side: provider ? "provider" : "client",
     email: randomUUID() + "@example.org",
     password: randomUUID(),
   });
@@ -66,12 +67,27 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
     });
   }
   await provider.goto(origin + "/work");
+  await provider.locator(".mobileNav .bolt").click();
+  await expect(provider).toHaveURL(/provider\/quick-jobs$/);
+  await expect(provider.getByText("Post a job")).toHaveCount(0);
+  await provider.screenshot({
+    animations: "disabled",
+    path: "test-results/provider-hub.png",
+  });
   await provider.getByText("Set availability").click();
   await provider.getByText("Save availability").click();
   await expect(
     provider.getByText("Available now", { exact: true }),
   ).toBeVisible();
-  await client.goto(origin + "/jobs/new/quick");
+  await client.goto(origin + "/hire");
+  await client.locator(".mobileNav .bolt").click();
+  await expect(client).toHaveURL(/client\/quick-jobs$/);
+  await expect(client.getByText("List a service")).toHaveCount(0);
+  await client.screenshot({
+    animations: "disabled",
+    path: "test-results/client-hub.png",
+  });
+  await client.getByRole("link", { name: "Find help now" }).click();
   const title = "Menu " + randomUUID().slice(0, 6);
   await client.locator("[name=title]").fill(title);
   await client
@@ -84,6 +100,7 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
   await client.getByText("Review request").click();
   await client.getByText("Find available professionals").click();
   await expect(client.locator("h1")).toHaveText("Finding professionals");
+  await expect(provider.locator(".mobileNav .bolt .count")).toBeVisible();
   await provider.getByRole("heading", { name: title }).first().click();
   await provider.getByText("Considering this job").click();
   await expect(client.locator(".qcounts>div").nth(2).locator("b")).toHaveText(
@@ -120,6 +137,19 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
   await provider.getByText("Open agreement").click();
   await expect(provider.getByText("Hire confirmed")).toBeVisible();
   expect(provider.url()).toEqual(client.url());
+  for (const [i, page] of [client, provider].entries()) {
+    await page.goto(origin + "/quick-jobs");
+    await expect(page.locator(".mobileNav .bolt .count")).toHaveCount(0);
+    await expect(page.getByText("Open agreement").first()).toBeVisible();
+    await page.setViewportSize({ width: 1366, height: 940 });
+    await expect(page.locator(".desktopNav a")).toHaveCount(8);
+    await page.screenshot({
+      animations: "disabled",
+      path: "test-results/portal-" + i + ".png",
+    });
+    await page.goto(origin + (i ? "/hire" : "/work"));
+    await expect(page).toHaveURL(new RegExp(i ? "/work$" : "/hire$"));
+  }
   await a.close();
   await b.close();
 });

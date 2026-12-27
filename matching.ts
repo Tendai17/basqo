@@ -83,10 +83,10 @@ export function engine(c: PoolClient, changes: Set<string>) {
  (select case when count(*)>=5 then avg(rating)::float end from reviews where subject=a.id) rating,
  array(select o.terms from orders o where o.provider=a.id and o.status not in ('completed','cancelled')) bookings
  from accounts a join availability_sessions s on s.provider=a.id join searches j on j.post=$1
- where a.active and a.verified and a.provider is not null and a.id<>$2 and ($4::uuid is null or a.id=$4)
+ where a.marketplace_role='provider' and a.active and a.verified and a.provider is not null and a.id<>$2 and ($4::uuid is null or a.id=$4)
  and a.available>clock_timestamp() and s.starts<=clock_timestamp() and s.ends>clock_timestamp()
  and s.state in ('Available now','Available later')
- and exists(select from accounts where id=$2 and active and verified)
+ and exists(select from accounts where id=$2 and marketplace_role='client' and active and verified)
  and not exists(select from blocks where (uid=$2 and target=a.id) or (target=$2 and uid=a.id))
  and not exists(select from candidates old where old.post=$1 and old.provider=a.id and old.state='declined' and not old.opted_in)
  and not exists(select from offers old where old.post=$1 and old.provider=a.id and old.status='passed')`,

@@ -1,6 +1,6 @@
 # Basqo sign-in and deployment
 
-The public site is [basqo.onrender.com](https://basqo.onrender.com/). Sign in or join as a client or provider. Add the other portal from Account. One Supabase user UUID maps to one Basqo account with independent profiles and drafts. Client and provider workspaces use the same agreements. A personal or firm profile never grants staff access.
+The public site is [basqo.onrender.com](https://basqo.onrender.com/). Sign in or join as a client or provider. Use /signup/client or /signup/provider and the matching /login/client or /login/provider page. Each Supabase user UUID maps to a single permanent marketplace role. Sign out before registering a second account with a different verified email. Client and provider workspaces use the same agreements. A personal or firm profile never grants staff access.
 
 ## Supabase Auth
 
@@ -18,6 +18,14 @@ The existing Render service is managed directly via environment settings and dep
 - Use a TLS Supabase session pooler URI on port 5432 with no query options in SUPABASE_DB_URL. Live mode takes the pooler host, project suffix and database from that URI and replaces both credentials with basqo_runtime and LIVE_DB_PASSWORD. The server checks the role and schema at startup. The live schema is basqo. Preview credentials have no access to it.
 - Only for a new empty database, run db/001.sql, db/002-portals.sql, db/003-identity.sql and db/004-live.sql as migration owner in order. The last migration creates a restricted NOLOGIN role. Provision its LOGIN and strong password through a secure operator session. Set the matching secret in Render. Keep the schema outside the Data API. RLS permits the application role only. Never run the fresh installer against a populated database.
 - The client receives an opaque HttpOnly session cookie. The API validates Supabase sessions and stores encrypted tokens. Staff require an enrolled authenticator. Signing out everywhere removes the account's Basqo sessions and requests global Supabase logout.
+
+## Account separation
+
+Apply the SQL files in supabase/migrations in order, each once in a transaction as the schema owner after db/004-live.sql. Run npm run test:migration against the isolated test server first. The trial uses a temporary schema with restricted runtime permissions, simulated Supabase Auth responses and a transaction that rolls back. Keep private staging isolated.
+
+Before applying the marketplace roles migration, inventory accounts, listings, offers, agreements, messages and candidates. The migration stops if a pending separation would involve a transaction that requires manual reconciliation. The owner-only account_backup_31, ownership_backup_31 and availability_backup_31 tables capture profile data, listings and availability before the change. Preserve these restricted snapshots until restoration and ownership have been verified. Keep them out of application exports.
+
+Existing accounts with one profile keep that role. An unresolved legacy login has no marketplace access. Its profiles, drafts and listings are preserved. To separate two profiles, sign in with the original verified identity, choose which profile to keep, enter the other email, copy the private code and sign out. Register the opposite role using that second email. After verification, choose **Recover an existing profile** before entering any onboarding details. Confirm with the code within 30 minutes. If it expires, request another from the original login. Confirming moves the corresponding listings and provider settings, resets availability to offline and ends original sessions. Existing staff privileges never transfer.
 
 ## Rollback
 

@@ -1,4 +1,4 @@
-const version = "basqo-5";
+const version = "basqo-6";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches.open(version).then((c) => c.addAll(["/offline.html", "/192.png"])),
@@ -55,5 +55,5 @@ self.addEventListener("push", (e) => {
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  e.waitUntil(clients.openWindow("/inbox"));
+  e.waitUntil(clients.openWindow("/notifications"));
 });

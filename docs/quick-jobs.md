@@ -2,6 +2,8 @@
 
 Apply the [Quick Jobs migration](../supabase/migrations/20261226172854_quick_matching.sql) once as schema owner in a transaction after the existing live migrations. It targets only the basqo schema. Keep the private review database separate. The local test runner includes this migration automatically.
 
+Apply the [account separation migration](../supabase/migrations/20261227054606_marketplace_roles.sql) next. See [account separation](auth-setup.md#account-separation) for the recovery process.
+
 ## Two-account walkthrough
 
 1. Open separate browser profiles. In the provider portal, complete a Photography profile with Food photography, Product photography and Photo editing. Choose Both or On-site, then set availability for Avondale, Harare. Select Photography, a 25 km radius and a minimum below USD 50. Ensure working hours cover the requested slot.

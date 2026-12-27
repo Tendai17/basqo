@@ -46,7 +46,12 @@ const emails: string[] = [];
 for (const run of [c, a, b, other]) {
   const email = crypto.randomUUID() + "@example.org";
   emails.push(email);
-  const x = await run("auth/join", { email, password, name: "Demo" });
+  const x = await run("auth/join", {
+    email,
+    password,
+    name: "Demo",
+    side: run === c ? "client" : "provider",
+  });
   await run("auth/verify", { code: x.code });
   await run("auth/verify", { code: x.code }, 409);
   const common = {
@@ -58,7 +63,7 @@ for (const run of [c, a, b, other]) {
     type: "Individual",
     mode: "Both",
   };
-  await run("profile/client", common);
+  if (run === c) await run("profile/client", common);
   if (run !== c)
     await run("profile/provider", {
       ...common,
@@ -76,7 +81,34 @@ for (const run of [c, a, b, other]) {
       schedule: "Day",
     });
 }
-console.log("Accounts and role setup passed");
+const alternate = account();
+await alternate(
+  "auth/login",
+  { email: emails[0], password, side: "provider" },
+  403,
+);
+assert.equal((await alternate("state")).me, null);
+await alternate(
+  "auth/login",
+  { email: emails[1], password, side: "client" },
+  403,
+);
+await c("profile/provider", {}, 403);
+await a("profile/client/draft", {}, 403);
+await a("profile/provider/prefer", {}, 404);
+await c("profile/client", { marketplace_role: "provider" }, 403);
+await c("availability", { minutes: 30 }, 403);
+await c("offers", {}, 403);
+await c("services", {}, 403);
+await a("jobs", {}, 403);
+await a("accept", {}, 403);
+await a("requests", {}, 403);
+await c("auth/login", { email: emails[1], password, side: "provider" }, 403);
+await c("favorite", { id: (await a("state")).me.id });
+assert.equal((await c("state")).favorites.length, 1);
+console.log(
+  "Account creation, wrong portal, role isolation, saved providers and endpoint checks passed",
+);
 const terms = {
   area: "Harare",
   category: "Photography",
@@ -172,6 +204,7 @@ const stale = await a("offers", { ...bid, post: job2.id });
 await c("jobs", { ...terms, id: job2.id, version: 1, cents: 70 });
 await c("accept", { post: job2.id, version: 1, id: stale.id }, 409);
 await c("staff", undefined, 403);
+await other("auth/logout", {});
 const reset = await other("auth/recover", { email: emails[3] });
 await other("auth/reset", { code: reset.code, password });
 assert.equal((await other("state")).me, null);
@@ -189,6 +222,40 @@ const db = new Pool({
   password: readFileSync(".data/test/key", "utf8"),
 });
 try {
+  const clientId = (await c("state")).me.id,
+    providerId = (await a("state")).me.id;
+  await assert.rejects(
+    db.query(
+      "update basqo.accounts set marketplace_role='provider' where id=$1",
+      [clientId],
+    ),
+    /immutable/,
+  );
+  await assert.rejects(
+    db.query("update basqo.accounts set client='{}' where id=$1", [providerId]),
+    /one_profile/,
+  );
+  await assert.rejects(
+    db.query(
+      "insert into basqo.posts(owner,kind,terms) values($1,'service','{}')",
+      [clientId],
+    ),
+    /Provider account/,
+  );
+  await assert.rejects(
+    db.query(
+      "insert into basqo.posts(owner,kind,terms) values($1,'quick','{}')",
+      [providerId],
+    ),
+    /Client account/,
+  );
+  await assert.rejects(
+    db.query(
+      "insert into basqo.offers(post,provider,version) values($1,$2,1)",
+      [post, clientId],
+    ),
+    /Provider account/,
+  );
   const staff = account(),
     secret = generateSecret();
   await db.query(
@@ -197,10 +264,11 @@ try {
   );
   await staff(
     "auth/login",
-    { email: emails[3], password, otp: "invalid" },
+    { email: emails[3], password, side: "provider", otp: "invalid" },
     403,
   );
   await staff("auth/login", {
+    side: "provider",
     email: emails[3],
     password,
     otp: generateSync({ secret }),
@@ -235,6 +303,7 @@ try {
   for (const [i, who] of pool.entries()) {
     if (i > 2) {
       const signup = await who("auth/join", {
+        side: "provider",
         email: crypto.randomUUID() + "@example.org",
         password,
         name: "Test",
@@ -322,7 +391,30 @@ try {
   await three("counter", { ...data, id: revised.id }, 409);
   const fourth = clients.get(queued[0].provider)!,
     fifth = clients.get(queued[1].provider)!;
-  const final = await fourth("offers", data);
+  const quote4 = await fourth("offers", data);
+  const reply4 = await c("counter", {
+    ...data,
+    id: quote4.id,
+    cents: 44,
+    note: "Private fourth",
+  });
+  const final = await fourth("counter", {
+    ...data,
+    id: reply4.id,
+    cents: 42,
+    note: "Confirmed fourth",
+  });
+  for (const [actor, privateOffer] of [
+    [three, final],
+    [fourth, revised],
+  ] as const) {
+    assert.ok(
+      !(await actor("state")).offers.some(
+        (o: { provider: string }) => o.provider === privateOffer.provider,
+      ),
+    );
+    await actor("counter", { ...data, id: privateOffer.id }, 403);
+  }
   const expiring = await fifth("offers", data);
   await db.query(
     "update basqo.candidates set deadline=now()-interval '1 minute' where post=$1 and provider=$2",
@@ -342,7 +434,11 @@ try {
     await new Promise((r) => setTimeout(r, 200));
   assert.ok((await candidates()).some((k) => k.state === "expired"));
   const secondSession = account();
-  await secondSession("auth/login", { email: emails[0], password });
+  await secondSession("auth/login", {
+    email: emails[0],
+    password,
+    side: "client",
+  });
   const winners = await Promise.allSettled(
     [revised, final].map((o, i) =>
       (i ? secondSession : c)("accept", { ...data, id: o.id }),

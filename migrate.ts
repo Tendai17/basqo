@@ -15,4 +15,16 @@ if (
       ) +
       "\nCOMMIT;",
   );
+if (
+  !(await pool.query("select to_regclass('basqo.registration_roles') as ready"))
+    .rows[0].ready
+)
+  await pool.query(
+    "BEGIN;\n" +
+      readFileSync(
+        "supabase/migrations/20261227054606_marketplace_roles.sql",
+        "utf8",
+      ) +
+      "\nCOMMIT;",
+  );
 await pool.end();

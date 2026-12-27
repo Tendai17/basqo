@@ -1,0 +1,317 @@
+.market .bar {
+  width: min(94%, 1380px);
+  gap: 18px;
+}
+.market .desktopNav {
+  display: flex;
+  position: static;
+  gap: clamp(13px, 2vw, 32px);
+  align-items: center;
+}
+.market .desktopNav a {
+  display: flex;
+  align-items: center;
+  position: relative;
+  white-space: nowrap;
+  gap: 6px;
+  font-size: clamp(13px, 1.08vw, 16px);
+  padding: 10px 0;
+}
+.market .desktopNav a.active:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--vio);
+  border-radius: 9px;
+}
+.market nav a.bolt,
+.newQuick {
+  color: var(--vio);
+}
+.market .desktopNav a.bolt {
+  background: #eeebff;
+  border-radius: 40px;
+  padding: 10px 15px;
+}
+.market .desktopNav a.bolt.active {
+  background: var(--vio);
+  color: white;
+}
+.market .desktopNav a.bolt:after {
+  display: none;
+}
+.market .desktopNav .bolt svg {
+  display: block;
+  fill: #dfff78;
+  stroke: var(--vio);
+}
+.market .desktopNav .bolt.active svg {
+  stroke: #dfff78;
+}
+.market .count {
+  display: inline-grid;
+  place-items: center;
+  padding: 1px 5px;
+  font-size: 11px;
+  color: var(--ink);
+  background: #dfff78;
+  min-width: 18px;
+  border-radius: 16px;
+}
+.market .mobileNav,
+.mobileTools {
+  display: none;
+}
+.rush {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  padding: clamp(24px, 5vw, 66px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 17px;
+  background: linear-gradient(117deg, #352183 0%, #5735de 58%, #7858ed);
+  border-radius: 28px;
+  color: white;
+}
+.rush .over {
+  color: #dfff78;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rush h1 {
+  max-width: 17em;
+}
+.rush p {
+  color: #f1efff;
+  max-width: 55ch;
+  font-size: 17px;
+}
+.rush .btn,
+.hub .btn.citrus {
+  background: #dfff78;
+  color: var(--ink);
+}
+.rush .outline {
+  background: white;
+  color: var(--vio);
+}
+.rushIcon {
+  position: absolute;
+  z-index: -1;
+  right: 7%;
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  width: 20%;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffffff40;
+  box-shadow:
+    0 0 0 28px #ffffff10,
+    0 0 0 66px #ffffff0d,
+    0 0 0 108px #ffffff0a;
+}
+.rushIcon svg {
+  width: 57%;
+  height: 57%;
+  fill: #dfff78;
+  stroke: #dfff78;
+  stroke-width: 1;
+}
+.rushSteps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.rushSteps b,
+.hubCard strong {
+  color: var(--vio);
+}
+.rushTabs,
+.newQuick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.rushTabs a {
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--soft);
+  font-size: 14px;
+}
+.rushTabs b {
+  margin-left: 5px;
+}
+.hub .stack[id] {
+  scroll-margin-top: 30px;
+}
+.hubCard {
+  overflow-wrap: anywhere;
+}
+.hubCard .openJob {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: auto;
+}
+.hubCard .between strong {
+  flex-shrink: 0;
+}
+.hubCard h3 {
+  color: var(--ink);
+}
+.hub {
+  animation: qenter 0.28s ease-out;
+}
+.shortcut {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 20px;
+  border-radius: 20px;
+  color: white;
+  background: var(--vio);
+}
+.shortcut > svg:first-child {
+  width: 30px;
+  height: 30px;
+  fill: #dfff78;
+  stroke: #dfff78;
+}
+.shortcut small {
+  color: white;
+}
+.shortcut b {
+  font-size: 19px;
+}
+@media (max-width: 1070px) {
+  .market .desktopNav {
+    display: none;
+  }
+  .market .mobileNav {
+    position: fixed;
+    display: flex;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    z-index: 5;
+    padding: 10px 1% calc(8px + env(safe-area-inset-bottom));
+    background: white;
+    border-top: 1px solid var(--line);
+    gap: 0;
+  }
+  .market .mobileNav a {
+    color: var(--sub);
+    display: flex;
+    flex: 1;
+    align-items: center;
+    flex-direction: column;
+    font-size: clamp(10px, 2.8vw, 13px);
+    gap: 5px;
+    position: relative;
+    white-space: nowrap;
+    min-height: 45px;
+  }
+  .market .mobileNav a.active {
+    color: var(--vio);
+  }
+  .market .mobileNav a.active:before {
+    content: "";
+    position: absolute;
+    top: -11px;
+    width: 38%;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--vio);
+  }
+  .market .mobileNav svg {
+    display: block;
+    width: 22px;
+    height: 22px;
+  }
+  .market .mobileNav a.bolt svg {
+    padding: 6px;
+    background: var(--vio);
+    border-radius: 12px;
+    width: 36px;
+    height: 36px;
+    fill: #dfff78;
+    stroke: #dfff78;
+    margin-top: -14px;
+  }
+  .market .mobileNav .bolt.active:before {
+    display: none;
+  }
+  .mobileTools {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+  }
+  .mobileTools a {
+    padding: 8px;
+    color: var(--ink);
+    position: relative;
+  }
+  .mobileTools svg {
+    width: 22px;
+    height: 22px;
+  }
+  .market .count {
+    position: absolute;
+    top: -3px;
+    right: 0;
+  }
+  .market nav .bolt .count {
+    top: -12px;
+    right: 5%;
+  }
+  body {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .rush p,
+  .rush h1 {
+    max-width: 68%;
+  }
+}
+@media (max-width: 700px) {
+  .rushIcon {
+    width: 80px;
+    right: 2%;
+    top: 44px;
+    opacity: 0.85;
+  }
+  .rush {
+    border-radius: 22px;
+    gap: 14px;
+  }
+  .rush h1,
+  .rush p {
+    max-width: none;
+  }
+  .rush h1 {
+    padding-right: 15px;
+    font-size: 30px;
+  }
+  .rush p {
+    font-size: 15px;
+  }
+  .rushSteps {
+    grid-template-columns: 1fr;
+  }
+  .market .bar > .actions {
+    gap: 10px;
+    font-size: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub {
+    animation: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { claim, separate } from "./separation.ts";
 import {
   managed,
   google,
@@ -13,7 +14,7 @@ import {
   draft,
   skillsField,
 } from "./profiles.ts";
-import { sideOf } from "./src/shared.ts";
+import { sideOf, wrongPortal } from "./src/shared.ts";
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -118,7 +119,7 @@ app.use(
 );
 app.get("/healthz", (_r, res) => res.send("ok"));
 app.get("/readyz", async (_r, res) => {
-  await pool.query("select id from accounts limit 1");
+  await pool.query("select id,marketplace_role from accounts limit 1");
   res.send("ready");
 });
 // Only Render health checks are public on the separate staging deployment.
@@ -160,7 +161,10 @@ app.use(
     res.set("Cache-Control", "private,no-store");
     next();
   },
-  rateLimit({ windowMs: 60000, limit: 300 }),
+  rateLimit({
+    windowMs: 60000,
+    limit: local && env.TEST_DB === "1" ? 900 : 300,
+  }),
   express.json({ limit: "3mb" }),
 );
 app.use(
@@ -247,7 +251,7 @@ app.use("/api", async (r, res) => {
         403,
       );
     const me = await one(
-      "select a.id,email,name,verified,client,provider,onboarding,preferred_portal,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
+      "select a.id,email,name,verified,client,provider,onboarding,marketplace_role,available,case when s.staff then role end as role from sessions s join accounts a on a.id=s.uid where s.id=$1 and s.expires>now() and active",
       session,
     );
     const uid = me?.id;
@@ -285,6 +289,12 @@ app.use("/api", async (r, res) => {
       };
     };
     if (write && route === "auth") {
+      if (
+        uid &&
+        resource !== "logout" &&
+        (managed || !["verify", "resend"].includes(resource))
+      )
+        throw new Failure("Sign out before using another account.", 403);
       if (managed && resource !== "logout")
         return authenticate(c, r, res, resource, origin, login);
       if (resource === "logout") res.clearCookie("bq_intent", { path: "/" });
@@ -348,11 +358,13 @@ app.use("/api", async (r, res) => {
         return account ? sendCode(account.id, email, "reset") : { sent: true };
       const pass = z.string().min(10).max(128).parse(b.password);
       if (resource === "join") {
+        const side = z.enum(["client", "provider"]).parse(b.side);
         const user = await one(
-          "insert into accounts(name,email,hash) values($1,$2,$3) returning id",
+          "insert into accounts(name,email,hash,marketplace_role,preferred_portal) values($1,$2,$3,$4,$4) returning id",
           text.parse(b.name ?? "Basqo member"),
           email,
           await argon.hash(pass),
+          side,
         );
         await login(user.id);
         return sendCode(user.id, email, "verify");
@@ -364,6 +376,9 @@ app.use("/api", async (r, res) => {
         "Check your email and password.",
         401,
       );
+      const loginSide = z.enum(["client", "provider"]).parse(b.side);
+      if (account.marketplace_role && account.marketplace_role !== loginSide)
+        throw new Failure(wrongPortal(account.marketplace_role), 403);
       if (account.role)
         ensure(
           /^\d{6}$/.test(b.otp) &&
@@ -375,13 +390,26 @@ app.use("/api", async (r, res) => {
         );
       return login(account.id, !!account.role);
     }
+    if (me && !me.marketplace_role) {
+      if (write && path === "separate")
+        return separate(c, me, b, token, digest);
+      ensure(
+        !write && path === "state",
+        "Complete account separation first.",
+        403,
+      );
+    }
+    if (write && path === "claim") {
+      ensure(me, "Sign in with the second verified account.", 403);
+      return claim(c, me, b.pairing, digest);
+    }
     const publicView = await rows(
-      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
+      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where a.marketplace_role is not null and (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
       uid,
     );
     if (!write && path === "state") {
       const people = await rows(
-        "select id,name,provider,case when not exists(select from availability_sessions where provider=accounts.id and starts>now()) then available end available from accounts where active and verified and provider is not null",
+        "select id,name,provider,case when not exists(select from availability_sessions where provider=accounts.id and starts>now()) then available end available from accounts where active and verified and marketplace_role='provider' and provider is not null",
       );
       const reviews = await rows(
         "select subject,rating,body,created from reviews order by created desc",
@@ -404,13 +432,14 @@ app.use("/api", async (r, res) => {
         orders: [],
         offers: [],
         saved: [],
+        favorites: [],
         notices: [],
         sessions: [],
         reports: [],
         blocks: [],
         reviewed: [],
       };
-      if (!uid) return base;
+      if (!uid || !me.marketplace_role) return base;
       return {
         ...base,
         pushKey,
@@ -418,10 +447,13 @@ app.use("/api", async (r, res) => {
           "select distinct p.id,p.version,p.terms->>'title' title from posts p join candidates c on c.post=p.id where p.kind='quick' and p.status='open' and p.expires>now() and c.provider=$1 and c.changed and not c.opted_in and c.state='declined' and not exists(select from blocks where (uid=p.owner and target=$1) or (uid=$1 and target=p.owner))",
           uid,
         ),
-        session: await one(
-          "select * from availability_sessions where provider=$1",
-          uid,
-        ),
+        session:
+          me.marketplace_role !== "provider"
+            ? null
+            : await one(
+                "select * from availability_sessions where provider=$1",
+                uid,
+              ),
         candidates: await rows(
           `select k.* from candidates k join posts p on p.id=k.post and p.version=k.version where p.owner=$1 or (k.provider=$1 and k.notified is not null)`,
           uid,
@@ -442,6 +474,9 @@ app.use("/api", async (r, res) => {
           "select * from notices where uid=$1 order by created desc limit 100",
           uid,
         ),
+        favorites: (
+          await rows("select provider from saved_providers where uid=$1", uid)
+        ).map((x) => x.provider),
         saved: (await rows("select post from saved where uid=$1", uid)).map(
           (x) => x.post,
         ),
@@ -561,10 +596,40 @@ app.use("/api", async (r, res) => {
       };
     }
     ensure(write, "Not found", 404);
+    const requireRole = (side: "client" | "provider") =>
+      ensure(
+        me.marketplace_role === side,
+        "This action requires a " + side + " account.",
+        403,
+      );
+    if (["availability", "offers", "pass", "services"].includes(path))
+      requireRole("provider");
+    if (["jobs", "requests", "invite", "accept"].includes(path))
+      requireRole("client");
+    if (path === "quick")
+      requireRole(b.action === "watch" ? "client" : "provider");
+    if (["jobs", "services"].includes(path))
+      ensure(
+        (b.kind === "service") === (path === "services"),
+        "Wrong publication endpoint.",
+        403,
+      );
+    if (
+      "marketplace_role" in Object(b) ||
+      "preferred_portal" in Object(b) ||
+      "role" in Object(b)
+    )
+      throw new Failure("Account type is permanent.", 403);
+
     if (route === "profile") {
       ensure(me.verified, "Verify your account before setup.", 403);
       const side = sideOf(resource);
       ensure(side, "Choose a portal.", 400);
+      ensure(
+        side === me.marketplace_role,
+        "You cannot edit another account type.",
+        403,
+      );
       if (path === "profile/provider/skills") {
         ensure(me.provider, "Complete your provider profile first.", 403);
         const skills = skillsField.parse(b.skills);
@@ -584,19 +649,9 @@ app.use("/api", async (r, res) => {
       if (path === "profile/" + side + "/draft") {
         const content = draft.parse(b);
         await rows(
-          "update accounts set onboarding=jsonb_set(onboarding,array[$1::text],$2::jsonb),preferred_portal=$3 where id=$4",
+          "update accounts set onboarding=jsonb_set(onboarding,array[$1::text],$2::jsonb) where id=$3",
           side + "Draft",
           content,
-          side,
-          uid,
-        );
-        return {};
-      }
-      if (path === "profile/" + side + "/prefer") {
-        ensure(me[side], "Complete setup first.");
-        await rows(
-          "update accounts set preferred_portal=$1 where id=$2",
-          side,
           uid,
         );
         return {};
@@ -608,12 +663,11 @@ app.use("/api", async (r, res) => {
       await rows(
         "update accounts set " +
           fields +
-          ",onboarding=jsonb_set(onboarding-$2::text,array[$3::text],$4::jsonb), preferred_portal=$5 where id=$6",
+          ",onboarding=jsonb_set(onboarding-$2::text,array[$3::text],$4::jsonb) where id=$5",
         completed,
         side + "Draft",
         side + "Private",
         privateFields,
-        side,
         uid,
       );
       if (side === "provider")
@@ -761,6 +815,26 @@ app.use("/api", async (r, res) => {
         end,
         settings,
       );
+      return {};
+    }
+    if (path === "favorite") {
+      requireRole("client");
+      const provider = id.parse(b.id);
+      ensure(
+        me.client &&
+          (await one(
+            "select id from accounts where id=$1 and active and verified and provider is not null and marketplace_role='provider'",
+            provider,
+          )),
+      );
+      if (
+        !(await one(
+          "delete from saved_providers where uid=$1 and provider=$2 returning uid",
+          uid,
+          provider,
+        ))
+      )
+        await rows("insert into saved_providers values($1,$2)", uid, provider);
       return {};
     }
     if (path === "saved") {
@@ -1039,6 +1113,13 @@ app.use("/api", async (r, res) => {
           b.target !== uid,
       );
       await blocked(uid, id.parse(b.target));
+      ensure(
+        await one(
+          "select id from accounts where id=$1 and active and verified and marketplace_role='provider' and provider is not null",
+          b.target,
+        ),
+        "Provider unavailable.",
+      );
       await notify(b.target, "You were invited to propose", "/jobs/" + p.id);
       return {};
     }
@@ -1203,12 +1284,16 @@ app.use("/api", async (r, res) => {
         p.version,
       );
       ensure(
+        !last || [p.owner, last.provider].includes(uid),
+        "Private negotiation.",
+        403,
+      );
+      ensure(
         last && !last.agreed,
         "The offer changed. Review the latest terms.",
       );
       ensure(
-        [p.owner, last.provider].includes(uid) &&
-          uid !== (last.author || last.provider),
+        uid !== (last.author || last.provider),
         "Wait for the other participant.",
         403,
       );
@@ -1634,7 +1719,7 @@ app.use("/api", async (r, res) => {
     }
     if (!result) {
       result = await run();
-      if (user && !route.startsWith("auth"))
+      if (user && !route.startsWith("auth") && route !== "separate")
         await rows(
           "insert into retries values($1,$2,$3,$4)",
           user.uid,
@@ -1678,7 +1763,7 @@ app.get("/auth/callback", (_r, res) =>
 );
 app.use(express.static("dist", { index: false }));
 app.get(
-  /^\/(?:$|(?:enter|services|categories|people|how-it-works|jobs|work|hire|me|join|verify|login|recover|account|saved|orders|inbox|notifications|documents|staff|install|safety|help|legal|pricing|privacy|accessibility)(?:\/[a-zA-Z0-9-]+){0,3}$)/,
+  /^\/(?:$|(?:quick-jobs|client|provider|signup|enter|services|categories|people|how-it-works|jobs|work|hire|me|join|verify|login|recover|account|saved|orders|inbox|notifications|documents|staff|install|safety|help|legal|pricing|privacy|accessibility)(?:\/[a-zA-Z0-9-]+){0,3}$)/,
   (_r, res) => res.sendFile(resolve("dist/index.html")),
 );
 app.use((_r, res) => res.status(404).send("Page not found"));

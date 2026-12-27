@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "integration": "tsx tests/integration.ts",
-    "browser": "playwright test"
+    "browser": "playwright test",
+    "test:migration": "tsx tests/migration.ts"
   },
   "keywords": [],
   "author": "",

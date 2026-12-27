@@ -323,9 +323,11 @@ export function Categories() {
 }
 
 export function Directory({
+  side,
   community,
   services,
 }: {
+  side?: "client" | "provider";
   community: string[];
   services: string[];
 }) {
@@ -391,12 +393,16 @@ export function Directory({
           </small>
         </div>
         <div className="actions">
-          <Link className="btn" to={listingPath(true, matching, q)}>
-            List a service <ArrowRight />
-          </Link>
-          <Link className="btn outline" to={listingPath(false, matching, q)}>
-            Post a job
-          </Link>
+          {side !== "client" && (
+            <Link className="btn" to={listingPath(true, matching, q)}>
+              List a service <ArrowRight />
+            </Link>
+          )}
+          {side !== "provider" && (
+            <Link className="btn outline" to={listingPath(false, matching, q)}>
+              Post a job
+            </Link>
+          )}
         </div>
       </div>
       {q && (
@@ -404,9 +410,11 @@ export function Directory({
           <Link to={"/people?q=" + encodeURIComponent(q)}>
             Find providers <ArrowUpRight />
           </Link>
-          <Link to={"/jobs?q=" + encodeURIComponent(q)}>
-            Find work <ArrowUpRight />
-          </Link>
+          {side !== "client" && (
+            <Link to={"/jobs?q=" + encodeURIComponent(q)}>
+              Find work <ArrowUpRight />
+            </Link>
+          )}
         </div>
       )}
       {!family && extra.length > 0 && (
@@ -457,20 +465,22 @@ export function Directory({
                 </Link>
               ))}
             </div>
-            <div className="between">
-              <Link
-                to={listingPath(
-                  true,
-                  c.name,
-                  q && c.skills.length === 1 ? c.skills[0] : "",
-                )}
-              >
-                Offer a service
-              </Link>
-              <Link to={"/jobs?category=" + encodeURIComponent(c.name)}>
-                Find work <ArrowRight />
-              </Link>
-            </div>
+            {side !== "client" && (
+              <div className="between">
+                <Link
+                  to={listingPath(
+                    true,
+                    c.name,
+                    q && c.skills.length === 1 ? c.skills[0] : "",
+                  )}
+                >
+                  Offer a service
+                </Link>
+                <Link to={"/jobs?category=" + encodeURIComponent(c.name)}>
+                  Find work <ArrowRight />
+                </Link>
+              </div>
+            )}
           </section>
         ))}
       </div>

@@ -14,12 +14,16 @@ In [the provider portal](https://basqo.onrender.com/work), choose **Add or edit 
 
 The catalogue and aliases live in `src/catalogue.ts`. Profiles and posts keep their existing comma-separated format. Quick jobs in Other require an explicit skill so unrelated providers do not qualify solely by selecting Other. Standard jobs remain open to all providers.
 
+## Quick Jobs and permanent account types
+
+[Quick Jobs](https://basqo.onrender.com/quick-jobs) takes signed-in members to their own dashboard for immediate work. [Clients](https://basqo.onrender.com/client/quick-jobs) post requests and compare private responses. [Providers](https://basqo.onrender.com/provider/quick-jobs) set availability and respond to matched requests. See the [walkthrough](docs/quick-jobs.md).
+
 ## Join from a phone
 
 Choose **Join free**, select a portal and use your email address and a unique password of 10 or more characters. If asked to confirm, open the latest email in the same browser or enter its one-time code. Supabase requires a custom SMTP sender to deliver mail outside the project team. See [email configuration](docs/auth-setup.md).
 
 1. Select **I need a service**. Choose Individual or Firm. Finish setup to reach [/hire](https://basqo.onrender.com/hire). Post a job or find providers.
-2. Use **Also offer services** to add a provider profile to your account, or sign out and join as a separate provider to respond to the first account’s job. Choose **I offer services**, complete setup and open [/work](https://basqo.onrender.com/work). For quick jobs set matching areas and skills, then go available. Use List a service to publish a package.
+2. Sign out and register as a provider using a different verified email to respond to the first account’s job. Choose **I offer services**, complete setup and open [/work](https://basqo.onrender.com/work). For quick jobs set matching areas and skills, then go available. Use List a service to publish a package.
 3. Sign back in as the client. Use Inbox to open the proposal and confirm. Alternatively request a package or a custom quote from Explore. The provider confirms a package and the client accepts a quote.
 4. Open Agreements. The provider starts work and submits a note. The client can request revisions or approve and review. Direct payment controls only record statements. Do not send money.
 5. See /install for installation help in supported browsers.
@@ -43,6 +47,7 @@ For isolated tests, start another process with TEST_DB=1 PORT=3100 npm run dev a
 
 ```sh
 npx playwright install chromium
+npm run test:migration
 npm run integration
 npm run browser
 ```

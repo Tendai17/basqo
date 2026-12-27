@@ -10,7 +10,7 @@ import { z } from "zod";
 import { verify } from "otplib";
 import type { Request, Response } from "express";
 import { env, local, privateStage } from "./connection.ts";
-import { sideOf, allowedReturn, type Side } from "./src/shared.ts";
+import { wrongPortal, sideOf, allowedReturn, type Side } from "./src/shared.ts";
 
 export const managed = env.IDENTITY_SOURCE === "supabase";
 export const google = managed && env.GOOGLE_ENABLED === "true";
@@ -98,6 +98,7 @@ type Intent = {
   next: string;
   expires: number;
   verifier?: string;
+  google?: boolean;
   recovery?: boolean;
   resetCode?: string;
   email?: string;
@@ -209,7 +210,7 @@ export async function authenticate(
       new URL(data.url).origin !== new URL(env.SUPABASE_URL!).origin
     )
       throw new IdentityFailure("Google sign-in is unavailable.");
-    remember(res, side, next, { verifier: verifier() });
+    remember(res, side, next, { google: true, verifier: verifier() });
     return { external: data.url };
   }
   if (resource === "callback") {
@@ -309,6 +310,18 @@ export async function authenticate(
         });
         deliveryError(result.error);
         session = result.data.session;
+        // Persist the first selection against the real subject before email
+        // confirmation. Obfuscated duplicate sign-ups have no identities.
+        const signed = result.data.user;
+        if (
+          !session &&
+          signed?.identities?.length &&
+          !signed.email_confirmed_at
+        )
+          await c.query(
+            "insert into registration_roles(subject,side) values($1,$2) on conflict do nothing",
+            [signed.id, side],
+          );
         if (!session) {
           remember(res, side, next, { email, verifier: verifier() });
           return { sent: true };
@@ -331,19 +344,41 @@ export async function authenticate(
   if (!user?.email_confirmed_at || !user.email)
     throw new IdentityFailure(denied);
   const email = user.email.toLowerCase();
-  // Never attach a subject to a legacy row via email. Collision handling is manual.
-  await c.query(
-    "insert into accounts(auth_subject,email,name,verified) values($1,$2,'Basqo member',true) on conflict do nothing",
-    [user.id, email],
-  );
+  // Only a verified identity may consume a server-recorded registration.
+  // Login and recovery alone cannot create a membership.
+  const pending = (
+    await c.query("select side from registration_roles where subject=$1", [
+      user.id,
+    ])
+  ).rows[0];
+  const selected =
+    pending?.side ??
+    (resource === "join" || (resource === "callback" && intent?.google)
+      ? side
+      : undefined);
+  if (selected && selected === side)
+    await c.query(
+      "insert into accounts(auth_subject,email,name,verified,marketplace_role,preferred_portal) values($1,$2,'Basqo member',true,$3,$3) on conflict do nothing",
+      [user.id, email, selected],
+    );
   const account = (
     await c.query(
-      "select id,role,mfa from accounts where auth_subject=$1 and active and email=$2 for update",
+      "select id,role,mfa,marketplace_role from accounts where auth_subject=$1 and active and email=$2 for update",
       [user.id, email],
     )
   ).rows[0];
-  if (!account)
-    throw new IdentityFailure("This identity requires account review.");
+  const registered = account?.marketplace_role || pending?.side;
+  if (registered && registered !== side) {
+    await auth.signOut({ scope: "local" });
+    res.clearCookie("bq_intent", { path: "/" });
+    throw new IdentityFailure(wrongPortal(registered));
+  }
+  if (!account) {
+    await auth.signOut({ scope: "local" });
+    throw new IdentityFailure(
+      "This identity requires account review. Use your original registration or contact support.",
+    );
+  }
   if (account.role) {
     if (
       resource !== "login" ||

@@ -756,7 +756,7 @@ function TermsCard({ o, own }: { o: Offer; own: boolean }) {
     </div>
   );
 }
-function Negotiation({
+export function Negotiation({
   p,
   offer,
   view,
