@@ -450,7 +450,8 @@ try {
     skills: tag,
     kind: "quick",
     expires: later(30),
-    start: later(240),
+    // Allow travel from the earlier Harare appointment before the Gweru wave.
+    start: later(2880),
   };
   const quickPost = (await c("jobs", brief)).id;
   const candidates = async () =>
@@ -673,4 +674,272 @@ try {
   );
 } finally {
   await db.end();
+}
+// End-to-end scheduling on isolated accounts, including quotations and immutable totals.
+{
+  const buyer = account(),
+    worker = account();
+  for (const run of [buyer, worker]) {
+    const { code } = await run("auth/join", {
+      confirmed: true,
+      name: "Scheduling",
+      side: run === buyer ? "client" : "provider",
+      email: crypto.randomUUID() + "@example.org",
+      password,
+    });
+    await run("auth/verify", { code });
+  }
+  const common = {
+    display: "Scheduling",
+    given: "Test",
+    surname: "User",
+    town: "Harare",
+    languages: "English",
+    type: "Individual",
+    mode: "Both",
+  };
+  await buyer("profile/client", common);
+  await buyer("quick-draft/new", { payload: { title: "Private draft" } });
+  assert.equal((await buyer("quick-draft/new")).payload.title, "Private draft");
+  await worker("quick-draft/new", undefined, 403);
+  const now = Date.now(),
+    day = 86400000,
+    cat = new Date(now + 7200000);
+  const saturday = new Date(
+    Date.UTC(
+      cat.getUTCFullYear(),
+      cat.getUTCMonth(),
+      cat.getUTCDate() + ((6 - cat.getUTCDay() + 7) % 7 || 7),
+      8,
+    ),
+  );
+  if (+saturday - now <= day) saturday.setUTCDate(saturday.getUTCDate() + 7);
+  const fixed = "Choose date and time",
+    next = later(7 * 1440);
+  const samples = [
+    {
+      title: "Plumbing",
+      category: "Home repairs",
+      startMode: "Immediately",
+      responseMinutes: 15,
+      duration: 120,
+    },
+    {
+      title: "Web development",
+      category: "Web & tech",
+      mode: "Remote",
+      area: "Nationwide",
+      startMode: "Flexible",
+      responseMinutes: 2880,
+      durationType: "Project delivery",
+      duration: 20160,
+      milestones: [
+        {
+          title: "Design",
+          description: "Website",
+          deliverables: "Prototype",
+          due: later(4320),
+          value: 5000,
+        },
+      ],
+    },
+    {
+      title: "Photography",
+      category: "Photography",
+      startMode: fixed,
+      start: saturday.toISOString(),
+      responseMinutes: 1440,
+      duration: 360,
+      deliveryMinutes: 4320,
+    },
+    {
+      title: "Graphic design",
+      category: "Design",
+      mode: "Remote",
+      startMode: "Today",
+      responseMinutes: 30,
+      duration: 2880,
+      durationType: "Project delivery",
+      pricing: "Open to negotiation",
+    },
+    {
+      title: "Building repairs",
+      category: "Building & finishing",
+      startMode: fixed,
+      start: next,
+      responseMinutes: 3245,
+      durationType: "Estimated working hours",
+      duration: 7200,
+      pricing: "Request quotations",
+      cents: 0,
+    },
+    {
+      title: "House cleaning",
+      category: "Cleaning",
+      area: "Bulawayo",
+      startMode: fixed,
+      start: next,
+      responseMinutes: 2880,
+      duration: 240,
+      frequency: "Weekly",
+      visits: 3,
+    },
+  ];
+  for (const sample of samples) {
+    const area = sample.mode === "Remote" ? "Mutare" : sample.area || "Harare";
+    await worker("profile/provider", {
+      ...common,
+      area,
+      title: sample.title,
+      skills: sample.title,
+      category: sample.category,
+      services: sample.title,
+      experience: "3 years",
+      unit: "per job",
+      rate: 100,
+      bio: "Test specialist",
+      schedule: "Available daily",
+    });
+    await worker("availability", { minutes: 120, area });
+    const todayEnd = Date.UTC(
+      cat.getUTCFullYear(),
+      cat.getUTCMonth(),
+      cat.getUTCDate(),
+      22,
+    );
+    const body = {
+      ...terms,
+      kind: "quick",
+      durationType: "Appointment",
+      cents: 200,
+      scope: "Test scope",
+      skills: sample.title,
+      ...sample,
+    };
+    if (sample.startMode === "Today" && todayEnd - now < 31 * 60000)
+      body.responseMinutes = Math.max(1, Math.floor((todayEnd - now) / 120000));
+    const { id: post } = await buyer("jobs", body);
+    assert.equal((await buyer("quick-draft/new")).payload, undefined);
+    const visible = (await worker("state")).posts.find(
+      (p: { id: string }) => p.id === post,
+    );
+    assert.ok(visible, sample.title + " must match");
+    assert.equal(visible.terms.duration, sample.duration);
+    assert.ok(
+      Math.abs(
+        Date.parse(visible.expires) - Date.now() - body.responseMinutes * 60000,
+      ) < 10000,
+    );
+    if (sample.startMode === "Flexible") {
+      await buyer("search-window", { post, version: 1, minutes: 4320 });
+      await buyer("search-window", { post, version: 1, minutes: 2880 });
+    }
+    const start =
+      sample.start ||
+      (sample.startMode === "Immediately"
+        ? ""
+        : sample.startMode === "Today"
+          ? new Date(Math.min(todayEnd - 1, Date.now() + 600000)).toISOString()
+          : later(3200));
+    const data = {
+      post,
+      version: 1,
+      start,
+      scope: "Full scope",
+      delivery: "As agreed",
+      cents: 220,
+      items: [
+        { label: "Work", cents: 20000 },
+        { label: "Supplies", cents: 2000 },
+      ],
+    };
+    await worker("offers", { ...data, cents: 225 }, 409);
+    const offer = await worker("offers", data);
+    assert.ok(
+      (
+        await PDFDocument.load(await buyer("exports/" + offer.id))
+      ).getPageCount(),
+    );
+    const counter = await buyer("counter", {
+      ...data,
+      id: offer.id,
+      items: [{ label: "Work", cents: 20000 }],
+      cents: 200,
+    });
+    await buyer("accept", { post, version: 1, id: offer.id }, 409);
+    const hire = { id: counter.id, version: 1, post };
+    await worker("agree", hire);
+    const { id } = await buyer("accept", hire);
+    const order = (await buyer("state")).orders.find(
+      (o: { id: string }) => o.id === id,
+    );
+    assert.equal(order.terms.cents, 20000);
+    assert.equal(order.terms.items.length, 1);
+    assert.equal(
+      order.terms.deliveryMinutes,
+      sample.deliveryMinutes ??
+        (sample.durationType === "Project delivery" ? sample.duration : 0),
+    );
+    await worker("orders", { id, action: "start" });
+    if (sample.milestones) {
+      const f = { id, ordinal: 1 };
+      await worker("orders", { id, action: "deliver", body: "Too early" }, 409);
+      await worker("milestone", {
+        ...f,
+        action: "submit",
+        status: "pending",
+        body: "First",
+      });
+      await buyer("milestone", {
+        ...f,
+        action: "revise",
+        status: "submitted",
+        body: "Polish",
+      });
+      await worker("milestone", {
+        ...f,
+        action: "submit",
+        status: "revision",
+        body: "Final",
+      });
+      await buyer("milestone", {
+        ...f,
+        action: "approve",
+        status: "submitted",
+      });
+    }
+    if (sample.frequency) {
+      const visits = (await buyer("state")).visits;
+      assert.equal(visits.length, 3);
+      assert.equal(
+        Date.parse(visits[1].starts_at) - Date.parse(visits[0].starts_at),
+        7 * day,
+      );
+      const f = { id, ordinal: 1, status: "scheduled" };
+      await buyer("visit", { ...f, action: "pause" });
+      await buyer("visit", { ...f, status: "paused", action: "resume" });
+      const move = { ...f, action: "move", start: visits[1].starts_at };
+      await buyer("visit", move);
+      await worker("visit", { ...move, action: "confirm" }, 409);
+      const alternative = { ...move, start: later(1440 * 9) };
+      await buyer("visit", alternative);
+      await worker("visit", { ...alternative, action: "confirm" });
+      for (const ordinal of [1, 2, 3])
+        await worker("visit", { ...f, ordinal, action: "complete" });
+    }
+    await worker("orders", { id, action: "deliver", body: "Complete" });
+    await buyer("orders", { id, action: "approve" });
+    assert.equal(
+      (await worker("state")).orders.find((o: { id: string }) => o.id === id)
+        .status,
+      "completed",
+    );
+    assert.ok(
+      (await PDFDocument.load(await worker("exports/" + id))).getPageCount(),
+    );
+    console.log(
+      sample.title +
+        " published, matched, quoted, negotiated, hired and completed",
+    );
+  }
 }

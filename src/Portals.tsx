@@ -1,3 +1,4 @@
+import { budget, startText, workText } from "./schedule";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import {
@@ -290,7 +291,7 @@ function RequestCard({ p, side }: { p: Post; side: Side }) {
         <Link to={job}>
           <h3>{t.title}</h3>
         </Link>
-        <strong>{money(t.cents)}</strong>
+        <strong>{budget(t)}</strong>
       </div>
       <small>
         <MapPin />{" "}
@@ -303,7 +304,7 @@ function RequestCard({ p, side }: { p: Post; side: Side }) {
           .join(" · ")}
       </small>
       <small>
-        <Clock /> {date(t.start)} · {t.duration} min
+        <Clock /> {startText(t, date)} · {workText(t)}
       </small>
       {candidate && (
         <>
@@ -314,11 +315,20 @@ function RequestCard({ p, side }: { p: Post; side: Side }) {
             <Check /> {candidate.reasons.join(" · ")}
           </small>
           <div className="actions">
-            <button className="btn" onClick={() => set("accept")}>
-              Accept offered price
-            </button>
+            {t.cents > 0 &&
+              !["Hourly rate", "Daily rate", "Budget range"].includes(
+                t.pricing || "",
+              ) && (
+                <button className="btn" onClick={() => set("accept")}>
+                  Accept offered price
+                </button>
+              )}
             <button className="btn outline" onClick={() => set("counter")}>
-              {t.price === "Fixed" ? "Send custom notes" : "Make counteroffer"}
+              {!t.cents
+                ? "Send quotation"
+                : t.price === "Fixed"
+                  ? "Send custom notes"
+                  : "Make counteroffer"}
             </button>
             {candidate.considering ? (
               <small>Considering until {date(candidate.considering)}</small>
@@ -461,6 +471,27 @@ export function Hub({ side }: { side: Side }) {
           <ProviderSkills profile={me.provider} />
         </div>
       )}
+      {client &&
+        s.drafts?.map((slot) => (
+          <Link
+            key={slot}
+            className="newQuick"
+            to={
+              slot === "new"
+                ? "/jobs/new/quick"
+                : slot.startsWith("copy-")
+                  ? "/jobs/" + slot.slice(5) + "/repost"
+                  : "/jobs/" + slot + "/edit"
+            }
+          >
+            Resume unfinished request
+            {slot === "new"
+              ? ""
+              : " · " +
+                (s.posts.find((p) => p.id === slot.replace(/^copy-/, ""))?.terms
+                  .title || "Quick Job")}
+          </Link>
+        ))}
       <div className="rushTabs">
         {labels.map((name, i) => (
           <a key={name} href={"#group-" + i}>

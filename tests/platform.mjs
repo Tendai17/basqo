@@ -133,6 +133,18 @@ try {
     ).rows[0].allowed,
     false,
   );
+  for (const table of ["service_visits", "project_steps", "quick_drafts"]) {
+    const { rows } = await db.query(
+      "select relrowsecurity,has_table_privilege('basqo_runtime',oid,'insert') writable,has_table_privilege('authenticated',oid,'select') exposed,has_table_privilege('anon',oid,'select') anonymous from pg_class where oid=$1::regclass",
+      ["basqo." + table],
+    );
+    assert.deepEqual(rows[0], {
+      relrowsecurity: true,
+      writable: true,
+      exposed: false,
+      anonymous: false,
+    });
+  }
   await db.query("set local role authenticated");
   assert.equal((await db.query("select * from public.profiles")).rowCount, 0);
   assert.equal(

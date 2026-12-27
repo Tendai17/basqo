@@ -1,3 +1,4 @@
+import { workText, startText, conditions, budget } from "./src/schedule.ts";
 import { PDFDocument, rgb, PDFName, PDFString } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { readFileSync } from "node:fs";
@@ -83,8 +84,8 @@ export async function documentPDF(
     [
       t.mode,
       t.area,
-      t.start && date(t.start),
-      t.start && t.duration + " minutes",
+      t.start && startText(t, date),
+      t.start && workText(t),
       t.flexibility,
       t.eta,
     ]
@@ -97,20 +98,43 @@ export async function documentPDF(
       "    Revisions · " +
       t.revisions,
   );
+  if (t.deliveryDeadline) paragraph("Deadline · " + date(t.deliveryDeadline));
+  if (t.pricing) paragraph("Pricing basis · " + t.pricing);
+  for (const v of conditions(t)) paragraph(v);
+  for (const [i, m] of (t.milestones || []).entries())
+    paragraph(
+      "Milestone " +
+        (i + 1) +
+        " · " +
+        m.title +
+        " · " +
+        date(m.due) +
+        " · " +
+        m.description +
+        " · " +
+        m.deliverables +
+        (m.value ? " · " + money(m.value) : ""),
+    );
+  for (const item of t.items || [])
+    paragraph(item.label + " · " + money(item.cents));
   if (t.skills) paragraph("Skills · " + t.skills);
   if (t.suburb) paragraph(t.suburb);
   if (t.instructions) paragraph(t.instructions);
   if (t.details)
     for (const [k, v] of Object.entries(t.details))
-      if (v && k !== "start") paragraph(k + " · " + v);
+      if (v && k !== "start" && typeof v === "string") paragraph(k + " · " + v);
   if (t.exclusions) paragraph("Excluded · " + t.exclusions);
   if (item.expires) paragraph("Respond by " + date(item.expires));
   paragraph(
     "Service   " +
-      money(item.cents || t.cents) +
+      (item.cents ? money(item.cents) : budget(t)) +
       "     /     Basqo fee   USD 0.00",
   );
-  paragraph("Total   " + money(item.cents || t.cents), 19, true);
+  paragraph(
+    "Total   " + (item.cents ? money(item.cents) : budget(t)),
+    19,
+    true,
+  );
   paragraph(
     "Direct settlement between parties. Basqo holds no funds. This document is not proof of payment.",
     10,

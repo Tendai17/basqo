@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { publishPlan, proposePlan } from "./planning.ts";
+import { dates, minute, stamp, fixed, closingLimit } from "./src/schedule.ts";
+import { free, fitsHours } from "./src/quick.ts";
 import { tab, sessionToken, intentName } from "./tab.ts";
 import {
   managed,
@@ -85,7 +89,7 @@ const terms = z.object({
   skills: skillsField,
   delivery: text,
   start: optional,
-  duration: z.coerce.number().int().min(5).max(43200).default(60),
+  duration: z.coerce.number().int().min(1).max(5256000).default(60),
   flexibility: optional,
   cents: amount,
   revisions: z.coerce.number().int().min(0).max(20),
@@ -480,12 +484,12 @@ app.use("/api", async (r, res) => {
       return media.serve(asset.id);
     }
     const publicView = await rows(
-      `select p.*,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where a.marketplace_role is not null and (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
+      `select p.*,(select count(*)::int from orders where buyer=p.owner and status='completed') hires,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where a.marketplace_role is not null and (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
       uid,
     );
     if (!write && path === "state") {
       const people = await rows(
-        "select id,name,provider,case when not exists(select from availability_sessions where provider=accounts.id and starts>now()) then available end available from accounts where active and verified and marketplace_role='provider' and provider is not null",
+        "select id,name,provider,(select count(*)::int from orders where provider=accounts.id and status='completed') completed,(select round(avg(extract(epoch from (reply.time-k.notified))/60))::int from candidates k cross join lateral (select min(created) as time from offers where provider=k.provider and post=k.post and version=k.version and author=k.provider) reply where k.provider=accounts.id and reply.time>=k.notified) response,case when not exists(select from availability_sessions where provider=accounts.id and starts>now()) then available end available from accounts where active and verified and marketplace_role='provider' and provider is not null",
       );
       const reviews = await rows(
         "select subject,rating,body,created from reviews order by created desc",
@@ -515,6 +519,8 @@ app.use("/api", async (r, res) => {
           name: p.provider.name || p.name,
           provider: publicProvider(p.provider),
           available: p.available,
+          completed: p.completed,
+          response: p.response,
         })),
         reviews,
         now: Date.now(),
@@ -549,6 +555,17 @@ app.use("/api", async (r, res) => {
         ),
         searches: await rows(
           "select j.* from searches j join posts p on p.id=j.post where p.owner=$1",
+          uid,
+        ),
+        drafts: (
+          await rows("select slot from quick_drafts where uid=$1", uid)
+        ).map((x) => x.slot),
+        visits: await rows(
+          "select v.* from service_visits v join orders o on o.id=v.order_id where $1 in (o.buyer,o.provider) order by starts_at",
+          uid,
+        ),
+        steps: await rows(
+          "select v.* from project_steps v join orders o on o.id=v.order_id where $1 in (o.buyer,o.provider) order by ordinal",
           uid,
         ),
         orders: await rows(
@@ -654,9 +671,15 @@ app.use("/api", async (r, res) => {
       ensure(doc || quote || post, "Private document.", 403);
       if (quote?.details)
         quote.terms = {
-          ...quote.terms,
+          ...(quote.details.plan || quote.terms),
           details: quote.details,
           start: quote.details.start,
+        };
+      if (quote?.terms)
+        quote.terms = {
+          ...quote.terms,
+          proposal: quote.scope,
+          cents: quote.cents,
         };
       const item = doc || quote || post;
       const names = await rows(
@@ -714,6 +737,52 @@ app.use("/api", async (r, res) => {
           `select count(*) hires,count(*) filter(where status='completed') completions,count(*) filter(where status='disputed') disputes,count(*)-count(distinct buyer) repeat,(select count(*) from posts where kind in ('quick','standard') and status!='draft' and created>now()-interval '30 days') jobs from orders where created>now()-interval '30 days'`,
         ),
       };
+    }
+    if (route === "quick-draft") {
+      ensure(me.marketplace_role === "client", "Client drafts only.", 403);
+      const slot =
+        resource === "new"
+          ? "new"
+          : resource?.startsWith("copy-")
+            ? "copy-" + id.parse(resource.slice(5))
+            : id.parse(resource);
+      if (slot !== "new")
+        ensure(
+          await one(
+            "select 1 from posts where kind='quick' and owner=$1 and id=$2",
+            uid,
+            slot.replace(/^copy-/, ""),
+          ),
+          "Private draft.",
+          403,
+        );
+      if (!write)
+        return (
+          (await one(
+            "select payload,updated from quick_drafts where uid=$1 and slot=$2",
+            uid,
+            slot,
+          )) || {}
+        );
+      if (b.remove)
+        await rows(
+          "delete from quick_drafts where uid=$1 and slot=$2",
+          uid,
+          slot,
+        );
+      else {
+        ensure(
+          JSON.stringify(b.payload || {}).length < 2800000,
+          "Use smaller images.",
+        );
+        await rows(
+          "insert into quick_drafts(uid,slot,payload) values($1,$2,$3) on conflict(uid,slot) do update set payload=excluded.payload,updated=now()",
+          uid,
+          slot,
+          z.record(z.string(), z.unknown()).parse(b.payload),
+        );
+      }
+      return {};
     }
     ensure(write, "Not found", 404);
     const requireRole = (side: "client" | "provider") =>
@@ -1044,8 +1113,10 @@ app.use("/api", async (r, res) => {
           publicView.some(
             (p) =>
               p.id === b.id &&
-              p.owner !== uid &&
-              (p.kind === "service") === (me.marketplace_role === "client"),
+              ((p.kind === "quick" && p.owner === uid) ||
+                (p.owner !== uid &&
+                  (p.kind === "service") ===
+                    (me.marketplace_role === "client"))),
           ),
           "This listing belongs to the other portal.",
           403,
@@ -1070,7 +1141,19 @@ app.use("/api", async (r, res) => {
         await notify(x.provider, "Terms changed or job closed", "/jobs/" + key);
     };
     if (path === "jobs" || path === "services") {
-      const t = terms.parse(b),
+      const t: Terms =
+          b.kind === "quick" && b.startMode
+            ? terms
+                .extend({
+                  duration: z.coerce.number().int().min(0).max(5256000),
+                  cents: z.coerce
+                    .number()
+                    .min(0)
+                    .max(1000000)
+                    .transform((n) => Math.round(n * 100)),
+                })
+                .parse(b)
+            : terms.parse(b),
         kind = z.enum(["quick", "standard", "service"]).parse(b.kind);
       ensure(
         kind === "service" ? me.provider : me.client,
@@ -1081,16 +1164,10 @@ app.use("/api", async (r, res) => {
           t.skills,
           "Add a skill to match this quick job with a provider.",
         );
+      if (kind === "standard" && b.allowSharing === "yes")
+        t.allowSharing = true;
       const status = b.draft ? "draft" : "open";
-      const expires =
-        kind === "quick" ? new Date(z.iso.datetime().parse(b.expires)) : null;
-      if (expires)
-        ensure(
-          Date.parse(t.start) >= +expires &&
-            +expires > Date.now() &&
-            +expires < Date.now() + 86400000,
-          "Choose a future response deadline within 24 hours, before the start.",
-        );
+      const expires = kind === "quick" ? publishPlan(t, b) : null;
       if (kind === "quick") {
         const extra = z
           .object({
@@ -1103,8 +1180,18 @@ app.use("/api", async (r, res) => {
             instructions: optional,
             start: z.iso.datetime(),
           })
-          .parse(b);
+          .parse({ ...b, start: t.start });
+        if (t.rehire)
+          ensure(
+            await one(
+              "select 1 from orders where provider=$1 and buyer=$2 and status='completed'",
+              t.rehire,
+              uid,
+            ),
+          );
         Object.assign(t, extra, { skills: t.skills || t.category });
+        if (t.pricing && t.pricing !== "Fixed total price")
+          t.price = "Negotiable";
         const location = t.mode === "Remote" ? undefined : point.parse(b.point);
         let post;
         if (b.id) {
@@ -1185,6 +1272,12 @@ app.use("/api", async (r, res) => {
           post.id,
           location ? JSON.stringify(location) : null,
         );
+        if (b.startMode)
+          await rows(
+            "delete from quick_drafts where uid=$1 and slot=$2",
+            uid,
+            b.id || (b.copy ? "copy-" + id.parse(b.copy) : "new"),
+          );
         await q.dispatch(post);
         return { id: post.id };
       }
@@ -1254,8 +1347,17 @@ app.use("/api", async (r, res) => {
         );
       if (p.kind === "quick") {
         await q.close(p, "closed");
-        if (s === "convert")
-          await rows("update posts set terms=terms-'photos' where id=$1", p.id);
+        if (s === "convert") {
+          ensure(
+            !p.terms.milestones?.length &&
+              (!p.terms.frequency || p.terms.frequency === "Once"),
+            "Recurring services and milestones require a Quick Job agreement.",
+          );
+          await rows(
+            "update posts set terms=terms-'photos'-'rehire' where id=$1",
+            p.id,
+          );
+        }
       }
       await rows(
         "update posts set status=$1,version=version+1,kind=case when $2 then 'standard' else kind end, expires=case when $2 then null else expires end where id=$3",
@@ -1325,28 +1427,29 @@ app.use("/api", async (r, res) => {
       await notify(b.target, "You were invited to propose", "/jobs/" + p.id);
       return {};
     }
-    const schedule = async (provider: string, t: Terms) => {
+    const bookings = async (
+      provider: string,
+      order?: string,
+      ordinal?: number,
+    ) => {
       const a = await one(
-        "select provider,available>clock_timestamp() available from accounts where id=$1 and active and verified for update",
+        "select provider from accounts where id=$1 and active and verified for update",
         provider,
       );
       ensure(a?.provider, "Provider unavailable.");
-      if (t.start && Number.isFinite(Date.parse(t.start))) {
-        const start = Date.parse(t.start);
-        for (const { terms: x } of await rows(
-          "select terms from orders where provider=$1 and status not in ('completed','cancelled')",
+      return (
+        await rows(
+          `select case when v.order_id is null then o.terms else o.terms||jsonb_build_object('start',v.starts_at) end terms from orders o left join service_visits v on v.order_id=o.id where o.provider=$1 and o.status not in ('completed','cancelled') and (v.order_id is null or (v.status in ('scheduled','paused') and ($2::uuid is null or (v.order_id,v.ordinal)<>($2,$3::int))))`,
           provider,
-        )) {
-          const other = Date.parse(x.start);
-          ensure(
-            !(
-              other < start + t.duration * 60000 &&
-              other + x.duration * 60000 > start
-            ),
-            "This time conflicts with another booking.",
-          );
-        }
-      }
+          order || null,
+          ordinal || null,
+        )
+      ).map((x) => x.terms);
+    };
+    const schedule = async (provider: string, t: Terms) => {
+      const booked = await bookings(provider);
+      if (t.start)
+        ensure(free(t, booked), "This time conflicts with another booking.");
     };
     async function propose(
       p: {
@@ -1358,29 +1461,31 @@ app.use("/api", async (r, res) => {
       },
       provider: string,
       other: string,
+      previous?: Terms,
     ) {
       const price = amount.parse(b.cents);
       ensure(
         p.terms.price !== "Fixed" || p.terms.cents === price,
         "This price is fixed.",
       );
-      const details = z
-        .object({
-          conditions: optional,
-          costs: optional,
-          equipment: optional,
-          note: optional,
-          question: optional,
-          start: z.iso.datetime(),
-        })
-        .parse({ ...b, start: b.start || p.terms.start });
+      const plan = proposePlan(p.terms, previous, b, price, p.expires);
+      plan.scope = long.parse(b.scope);
+      plan.delivery = text.parse(b.delivery);
+      const details = {
+        ...z
+          .object({
+            conditions: optional,
+            costs: optional,
+            equipment: optional,
+            note: optional,
+            question: optional,
+          })
+          .parse(b),
+        start: plan.start,
+        plan,
+      };
       ensure(
-        Date.parse(details.start) >= +p.expires,
-        "Start must be after the response deadline.",
-      );
-      ensure(
-        (await q.rank({ ...p, status: "open" }, provider, details.start))
-          .length,
+        (await q.rank({ ...p, status: "open" }, provider, plan)).length,
         "Check skills, availability and working hours.",
       );
       const offer = await one(
@@ -1391,17 +1496,19 @@ app.use("/api", async (r, res) => {
         provider,
         uid,
         price,
-        long.parse(b.scope),
-        text.parse(b.delivery),
+        plan.scope,
+        plan.delivery,
         optional.parse(b.eta),
         details,
-        p.expires,
+        plan.immediate
+          ? p.expires
+          : new Date(Math.min(+p.expires, Date.parse(plan.start))),
         z.coerce
           .number()
           .int()
           .min(1)
-          .max(1440)
-          .parse(b.valid || 1440),
+          .max(5256000)
+          .parse(b.valid || 5256000),
       );
       await rows(
         "update candidates set state='offered',considering=null,deadline=$4,delivered=coalesce(delivered,now()),viewed=coalesce(viewed,now()) where post=$1 and version=$2 and provider=$3",
@@ -1416,6 +1523,59 @@ app.use("/api", async (r, res) => {
         p.id,
       );
       return offer;
+    }
+    if (path === "search-window") {
+      const p = await lock(b.post);
+      ensure(
+        p.owner === uid &&
+          p.kind === "quick" &&
+          p.version === b.version &&
+          p.status === "open" &&
+          +p.expires > Date.now(),
+        "Search ended or changed.",
+      );
+      const n = z.coerce.number().int().min(1).max(5256000).parse(b.minutes),
+        now = Date.now(),
+        end = new Date(now + n * minute);
+      const t = p.terms;
+      ensure(
+        n <=
+          closingLimit(
+            t.startMode || fixed,
+            Date.parse(t.latest || (t.startMode ? "" : t.start)),
+            now,
+            Date.parse(t.deliveryDeadline),
+          ),
+        "Choose a shorter search before the scheduled start or delivery.",
+      );
+      ensure(
+        !(await one(
+          "select from offers where post=$1 and status='pending' and expires>now() and (details->>'start')::timestamptz<=$2 and $3",
+          p.id,
+          end,
+          !t.startMode || t.startMode === fixed,
+        )),
+        "A proposed start limits this extension.",
+      );
+      await rows(
+        "update posts set expires=$1,terms=terms||$2::jsonb where id=$3",
+        end,
+        { responseMinutes: n },
+        p.id,
+      );
+      await rows(
+        "update offers set expires=least(expires,$1) where post=$2 and status='pending'",
+        end,
+        p.id,
+      );
+      for (const x of await rows(
+        "update candidates set deadline=case when state='offered' then least(deadline,$1) else $1 end where post=$2 and version=$3 and deadline>now() and state in ('offered','notified','delivered','viewed','considering') returning provider",
+        end,
+        p.id,
+        p.version,
+      ))
+        changes.add(x.provider);
+      return {};
     }
     if (path === "quick") {
       const p = await lock(b.post);
@@ -1503,7 +1663,16 @@ app.use("/api", async (r, res) => {
       const other = uid === p.owner ? last.provider : p.owner;
       if (path === "agree") {
         ensure(
-          (await q.rank(p, last.provider, last.details?.start)).length,
+          (
+            await q.rank(
+              p,
+              last.provider,
+              last.details?.plan || {
+                ...p.terms,
+                start: last.details?.start || p.terms.start,
+              },
+            )
+          ).length,
           "Provider unavailable.",
         );
         await rows(
@@ -1514,7 +1683,7 @@ app.use("/api", async (r, res) => {
         return {};
       }
       await rows("update offers set status='stale' where id=$1", last.id);
-      return propose(p, last.provider, other);
+      return propose(p, last.provider, other, last.details?.plan);
     }
     if (["offers", "accept", "withdraw", "decline", "pass"].includes(path)) {
       const p = await lock(b.post);
@@ -1674,7 +1843,16 @@ app.use("/api", async (r, res) => {
           ),
         );
         ensure(
-          (await q.rank(p, offer.provider, offer.details?.start)).length,
+          (
+            await q.rank(
+              p,
+              offer.provider,
+              offer.details?.plan || {
+                ...p.terms,
+                start: offer.details?.start || p.terms.start,
+              },
+            )
+          ).length,
           "This provider is no longer available.",
         );
         ensure(
@@ -1707,9 +1885,13 @@ app.use("/api", async (r, res) => {
         "Job expired.",
       );
       const snapshot = {
-        ...p.terms,
-        start: offer.details?.start || p.terms.start,
-        details: offer.details,
+        ...(offer.details?.plan || p.terms),
+        start: offer.details?.plan?.immediate
+          ? stamp(Date.now())
+          : offer.details?.start || p.terms.start,
+        details: offer.details
+          ? { ...offer.details, plan: undefined }
+          : undefined,
         proposal: offer.scope,
         cents: offer.cents,
         delivery: offer.delivery,
@@ -1733,6 +1915,23 @@ app.use("/api", async (r, res) => {
           offer.agreed,
           snapshot,
         );
+        if (snapshot.frequency && snapshot.frequency !== "Once") {
+          for (const [i, at] of dates(snapshot).entries())
+            await rows(
+              "insert into service_visits(order_id,ordinal,starts_at,ends_at) values($1,$2,$3,$4)",
+              order.id,
+              i + 1,
+              new Date(at),
+              new Date(at + snapshot.duration * minute),
+            );
+        }
+        for (const [i, step] of (snapshot.milestones || []).entries())
+          await rows(
+            "insert into project_steps(order_id,ordinal,due_at) values($1,$2,$3)",
+            order.id,
+            i + 1,
+            step.due,
+          );
         await q.close(p, "closed", offer.provider);
       }
       for (const u of [p.owner, offer.provider])
@@ -1780,7 +1979,9 @@ app.use("/api", async (r, res) => {
       await notify(other, "New message", "/jobs/" + b.post);
       return {};
     }
-    if (["orders", "payments", "reviews"].includes(path)) {
+    if (
+      ["orders", "payments", "reviews", "visit", "milestone"].includes(path)
+    ) {
       const o = await one(
         "select * from orders where id=$1 and $2 in(buyer,provider) for update",
         id.parse(b.id),
@@ -1790,7 +1991,119 @@ app.use("/api", async (r, res) => {
       const buyer = uid === o.buyer,
         other = buyer ? o.provider : o.buyer,
         action = text.parse(b.action);
-      if (path === "reviews") {
+      if (path === "visit" || path === "milestone") {
+        ensure(["agreed", "active", "revision requested"].includes(o.status));
+        const i = z.number().int().positive().parse(b.ordinal);
+        if (path === "milestone") {
+          const step = await one(
+            "select * from project_steps where order_id=$1 and ordinal=$2 for update",
+            o.id,
+            i,
+          );
+          ensure(step && step.status === b.status);
+          if (
+            !buyer &&
+            action === "submit" &&
+            ["pending", "revision"].includes(step.status)
+          )
+            await rows(
+              "update project_steps set submission=$3,status='submitted' where order_id=$1 and ordinal=$2",
+              o.id,
+              i,
+              long.parse(b.body),
+            );
+          else {
+            ensure(
+              buyer &&
+                step.status === "submitted" &&
+                ["approve", "revise"].includes(action),
+            );
+            await rows(
+              "update project_steps set feedback=$3,status=$4 where order_id=$1 and ordinal=$2",
+              o.id,
+              i,
+              action === "approve" ? "" : long.parse(b.body),
+              action === "approve" ? "approved" : "revision",
+            );
+          }
+        } else {
+          const visit = await one(
+            "select * from service_visits where order_id=$1 and ordinal=$2 for update",
+            o.id,
+            i,
+          );
+          ensure(
+            visit &&
+              ["scheduled", "paused"].includes(visit.status) &&
+              visit.status === b.status,
+          );
+          if (action === "move") {
+            const at = new Date(z.iso.datetime().parse(b.start));
+            ensure(+at > Date.now(), "Choose a future appointment.");
+            await rows(
+              "update service_visits set proposed=$3,proposed_by=$4 where order_id=$1 and ordinal=$2",
+              o.id,
+              i,
+              at,
+              uid,
+            );
+          } else if (action === "confirm") {
+            ensure(
+              visit.proposed &&
+                visit.proposed_by === other &&
+                +visit.proposed > Date.now() &&
+                visit.proposed.toISOString() === b.start,
+            );
+            const slot = { ...o.terms, frequency: "Once", start: b.start };
+            const otherVisits = await bookings(o.provider, o.id, i);
+            const prefs = await one(
+              "select settings from availability_sessions where provider=$1",
+              o.provider,
+            );
+            ensure(
+              free(slot, otherVisits) &&
+                (!prefs || fitsHours(slot, prefs.settings)),
+              "This visit conflicts with another booking or working hours.",
+            );
+            await rows(
+              "update service_visits set starts_at=$3,ends_at=$4,proposed=null,proposed_by=null,status='scheduled' where order_id=$1 and ordinal=$2",
+              o.id,
+              i,
+              visit.proposed,
+              new Date(+visit.proposed + o.terms.duration * minute),
+            );
+          } else {
+            const next =
+              action === "pause"
+                ? "paused"
+                : action === "resume"
+                  ? "scheduled"
+                  : action === "cancel"
+                    ? "cancelled"
+                    : action === "complete" &&
+                        !buyer &&
+                        visit.status === "scheduled"
+                      ? "completed"
+                      : null;
+            ensure(next);
+            await rows(
+              "update service_visits set status=$3,proposed=null,proposed_by=null where order_id=$1 and ordinal=$2",
+              o.id,
+              i,
+              next,
+            );
+          }
+        }
+        await message(
+          o.post,
+          path,
+          action +
+            " · " +
+            i +
+            " " +
+            (b.start || b.body || "").toString().slice(0, 6000),
+        );
+      } else if (path === "reviews") {
         ensure(o.status === "completed", "Complete the order first.");
         await rows(
           "insert into reviews(order_id,author,subject,rating,body) values($1,$2,$3,$4,$5)",
@@ -1814,6 +2127,22 @@ app.use("/api", async (r, res) => {
         await message(o.post, "Direct payment", next + " (self-reported)");
       } else {
         ensure(!["completed", "cancelled", "disputed"].includes(o.status));
+        if (action === "deliver") {
+          ensure(
+            !(await one(
+              "select from project_steps where order_id=$1 and status<>'approved'",
+              o.id,
+            )),
+            "Complete milestone reviews first.",
+          );
+          ensure(
+            !(await one(
+              "select from service_visits where order_id=$1 and status in ('scheduled','paused')",
+              o.id,
+            )),
+            "Complete or cancel remaining visits first.",
+          );
+        }
         let next = transition(
           o.status,
           action,
@@ -1842,6 +2171,11 @@ app.use("/api", async (r, res) => {
           next = o.status;
         }
         ensure(next);
+        if (next === "cancelled")
+          await rows(
+            "update service_visits set status='cancelled',proposed=null,proposed_by=null where order_id=$1 and status in ('scheduled','paused')",
+            o.id,
+          );
         await rows(
           "update orders set status=$1,revisions=revisions+$2 where id=$3",
           next,
@@ -1858,7 +2192,13 @@ app.use("/api", async (r, res) => {
       }
       await notify(
         other,
-        action === "approve" ? "Job completed" : "Order updated",
+        path === "milestone"
+          ? "Milestone " + action
+          : path === "visit"
+            ? "Service calendar updated"
+            : action === "approve"
+              ? "Job completed"
+              : "Order updated",
         "/orders/" + o.id,
       );
       return {};
@@ -1915,7 +2255,7 @@ app.use("/api", async (r, res) => {
     }
     if (!result) {
       result = await run();
-      if (user && !route.startsWith("auth"))
+      if (user && !route.startsWith("auth") && route !== "quick-draft")
         await rows(
           "insert into retries values($1,$2,$3,$4)",
           user.uid,
@@ -1938,6 +2278,7 @@ app.use("/api", async (r, res) => {
       write &&
       [
         "availability",
+        "visit",
         "block",
         "orders",
         "profile",
@@ -1966,6 +2307,22 @@ app.get("/auth/callback", (_r, res) =>
     })
     .sendFile(resolve("dist/index.html")),
 );
+// Only fixed branding and a public listing URL go into social previews.
+app.get(/^\/(jobs|services)\/([a-f0-9-]{36})$/, async (r, res, next) => {
+  if (!id.safeParse(r.params[1]).success) return next();
+  const kind = r.params[0] === "services" ? "service" : "standard";
+  const publicListing = await pool.query(
+    "select 1 from posts p join accounts a on a.id=p.owner where a.active and p.id=$1 and p.kind=$2 and p.target is null and p.status='open' and (p.kind='service' or p.terms->>'allowSharing'='true')",
+    [r.params[1], kind],
+  );
+  if (!publicListing.rowCount) return next();
+  const label = kind === "service" ? "Explore a service" : "View a public job";
+  const html = readFileSync(resolve("dist/index.html"), "utf8").replace(
+    /<meta property="og:title"[^>]*>/,
+    `<meta property="og:title" content="Basqo · ${label}"><meta property="og:description" content="Connect with clients and professionals across Zimbabwe on Basqo."><meta property="og:image" content="${origin}/512.png"><meta property="og:url" content="${origin}${r.path}">`,
+  );
+  res.set("Cache-Control", "no-store").type("html").send(html);
+});
 app.use(express.static("dist", { index: false }));
 app.get(
   /^\/(?:$|(?:quick-jobs|client|provider|signup|enter|services|categories|people|how-it-works|jobs|work|hire|me|join|verify|login|recover|account|saved|orders|inbox|notifications|documents|staff|install|safety|help|legal|pricing|privacy|accessibility)(?:\/[a-zA-Z0-9-]+){0,3}$)/,
@@ -2025,6 +2382,7 @@ async function worker() {
 try {
   await pool.query("select id,onboarding from accounts limit 1");
   await pool.query("select post from searches limit 1");
+  await pool.query("select uid from quick_drafts limit 1");
   if (live) {
     const role = await pool.query(
       "select current_user as login,current_schema as namespace",

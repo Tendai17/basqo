@@ -1,0 +1,176 @@
+.wizard {
+  max-width: 640px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.wizard .card {
+  gap: 18px;
+  padding: clamp(18px, 4vw, 32px);
+  animation: qenter 0.22s ease-out;
+}
+.wizard h1 {
+  font-size: clamp(25px, 5vw, 32px);
+  margin-bottom: 6px;
+}
+.wizard h3 {
+  font-size: 17px;
+  margin: 8px 0 -6px;
+}
+.wizard .qlabel {
+  font-size: 14px;
+}
+.wizard details[open] > summary {
+  margin-bottom: 14px;
+}
+.wizard details label + label {
+  margin-top: 10px;
+}
+.meter {
+  height: 6px;
+  border-radius: 6px;
+  background: #e5e1f8;
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  background: var(--vio);
+  height: 100%;
+  transition: width 0.32s ease;
+  border-radius: 6px;
+}
+.timeChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.timeChoices button,
+.assist {
+  border: 1px solid var(--line);
+  padding: 9px 13px;
+  font-size: 14px;
+  border-radius: 13px;
+  color: var(--ink);
+  min-height: 42px;
+  background: white;
+}
+.timeChoices button:hover,
+.timeChoices button[aria-pressed="true"],
+.assist {
+  background: var(--soft);
+  color: var(--vio);
+  border-color: var(--vio);
+}
+.timeChoices svg {
+  margin-left: 4px;
+  width: 15px;
+  height: 15px;
+}
+.parts,
+.two {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.parts input {
+  text-align: center;
+  font-size: 19px;
+  font-weight: 700;
+  padding: 10px 4px;
+  appearance: textfield;
+}
+.parts input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.parts label {
+  font-size: 13px;
+  color: var(--sub);
+}
+.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+.scheduleReview {
+  display: grid;
+  gap: 9px;
+  padding: 16px;
+  background: #f6f5fc;
+  border-radius: 16px;
+  border: 1px solid #ebe8fa;
+  font-size: 14px;
+}
+.scheduleReview b {
+  text-align: right;
+}
+.wizardNav {
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.wizardNav .btn {
+  font-size: 15px;
+  padding-inline: 14px;
+}
+.wizard .problem {
+  color: #a22243;
+  font-weight: 600;
+}
+.wizard input,
+.wizard select,
+.wizard textarea,
+.wizard details {
+  max-width: 100%;
+}
+.wizard input[type="datetime-local"] {
+  width: 100%;
+  min-width: 0;
+}
+.wizard .qtip input {
+  flex: 1 1 130px;
+}
+html[data-still] *,
+html[data-low] * {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-low] .qradar {
+  display: none;
+}
+@media (max-width: 480px) {
+  .timeChoices button {
+    flex-grow: 1;
+    padding-inline: 9px;
+  }
+  .wizard .two {
+    grid-template-columns: 1fr;
+  }
+  .wizard .card {
+    gap: 14px;
+  }
+  .wizardNav .btn {
+    font-size: 14px;
+  }
+}
+.wizard .timeChoices button {
+  flex: 1 1 auto;
+}
+.wizard .timeChoices[aria-label="Search period"] {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.wizard .timeChoices[aria-label="Search period"] button:last-child {
+  grid-column: 1/-1;
+}
+@media (max-width: 480px) {
+  .wizard .timeChoices[aria-label="Urgency"] {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .wizard .timeChoices button {
+    font-size: 13px;
+    padding: 8px 7px;
+  }
+  .wizard .timeChoices {
+    gap: 6px;
+  }
+  .wizard .timeChoices[aria-label="Search period"] button {
+    padding-inline: 3px;
+  }
+}

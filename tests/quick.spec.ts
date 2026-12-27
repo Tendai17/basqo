@@ -103,11 +103,17 @@ test("mobile Quick Jobs · separate authenticated sessions", async ({
     .locator("[name=scope]")
     .fill("Photograph my restaurant menu in Avondale");
   await client.getByText("Use suggestions").click();
+  await client.getByText("Continue", { exact: true }).click();
+  await client
+    .locator("summary")
+    .filter({ hasText: "Location and radius" })
+    .click();
   await client.getByText("Use my location").click();
   await expect(client.getByText(/Location unavailable/)).toBeVisible();
+  await client.getByText("Continue", { exact: true }).click();
   await client.locator("[name=cents]").fill("50");
   await client.getByText("Review request").click();
-  await client.getByText("Find available professionals").click();
+  await client.getByText("Find professionals").click();
   await expect(client.locator("h1")).toHaveText("Finding professionals");
   await expect(provider.locator(".mobileNav .bolt .count")).toBeVisible();
   await provider.getByRole("heading", { name: title }).first().click();
@@ -235,4 +241,85 @@ test("Account photos and notification settings persist after reload", async ({
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(photo).toHaveCount(0);
+});
+test("flexible remote project · mobile draft recovery in a different device timezone", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 866 },
+    timezoneId: "America/Los_Angeles",
+  });
+  const page = await context.newPage();
+  await setup(page, false);
+  await page.goto("/jobs/new/quick");
+  const proceed = () =>
+    page.getByRole("button", { name: "Continue", exact: true }).click();
+  await proceed();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await page.locator("[name=title]").fill("Business website");
+  await page.locator("[name=scope]").fill("A clean good website");
+  await page.getByText("Use suggestions").click();
+  await page.getByText("Improve my request").click();
+  await page.getByText("Include", { exact: true }).first().click();
+  await page.getByText("Use brief").click();
+  await proceed();
+  await page
+    .getByRole("group", { name: "Urgency" })
+    .getByText("Flexible")
+    .click();
+  await page.getByText("Custom deadline", { exact: true }).click();
+  await expect(
+    page.getByRole("group", { name: "Work duration" }).getByLabel("Days"),
+  ).toHaveValue("14");
+  await expect(
+    page.getByRole("group", { name: "Search duration" }).getByLabel("Days"),
+  ).toHaveValue("02");
+  await expect(
+    page.getByText("Project duration", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText("Offline · Keep this tab open")).toBeVisible();
+  await page
+    .getByRole("group", { name: "Work duration" })
+    .getByLabel("Days")
+    .fill("15");
+  await context.setOffline(false);
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  await page.getByText("Save and exit").click();
+  await page.waitForURL(/client\/quick-jobs/);
+  await page.reload();
+  await page.getByText("Resume unfinished request").click();
+  await expect(
+    page.getByRole("group", { name: "Work duration" }).getByLabel("Days"),
+  ).toHaveValue("15");
+  await page
+    .getByRole("group", { name: "Work duration" })
+    .getByLabel("Days")
+    .fill("14");
+  await expect(page.getByText("Draft saved")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await page.locator(".wizard").screenshot({
+    animations: "disabled",
+    style: ".mobileNav{visibility:hidden!important}",
+    path: "test-results/scheduling.png",
+  });
+  await proceed();
+  await page.locator("[name=cents]").fill("200");
+  await page.getByText("Review request").click();
+  await expect(page.getByText("USD 200.00", { exact: true })).toBeVisible();
+  await page.getByText("Find professionals", { exact: true }).click();
+  await expect(
+    page.locator(".qhead").getByText("Flexible · Project delivery · 14 days"),
+  ).toBeVisible();
+  await page.getByText("Duplicate as new draft").click();
+  await page.locator("[name=title]").fill("Another website");
+  await page.getByText("Save and exit").click();
+  await page.waitForURL(/client\/quick-jobs/);
+  await page.reload();
+  await page.getByText(/Resume unfinished request/).click();
+  await expect(page.locator("[name=title]")).toHaveValue("Another website");
+  await context.close();
 });

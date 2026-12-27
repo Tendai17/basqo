@@ -1,9 +1,18 @@
+import {
+  durationText,
+  kinds,
+  workText,
+  stamp,
+  minute,
+  startText,
+  budget,
+} from "./schedule";
+import { Portions } from "./QuickWizard";
 import { TabDownload, TabImage } from "./tab";
 import {
   useApp,
   Field,
   Action,
-  Page,
   Timer,
   Summary,
   iso,
@@ -22,30 +31,20 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
-import {
-  ArrowRight,
-  Clock,
-  LocateFixed,
-  MapPin,
-  Sparkles,
-  Star,
-  X,
-  Zap,
-} from "lucide-react";
+import { Clock, LocateFixed, MapPin, Star, X, Zap } from "lucide-react";
 import {
   date,
   money,
-  categories,
   type Post,
   type Offer,
   type Terms,
   type Profile,
 } from "./shared";
-import { suggest, type Point, type Details } from "./quick";
-import { SkillPicker } from "./skills";
+import { type Point, type Details } from "./quick";
+
 import "./quick.css";
 const AreaMap = lazy(() => import("./AreaMap"));
-function Location({
+export function Location({
   value,
   update,
 }: {
@@ -253,7 +252,7 @@ export function Availability({ profile }: { profile: Profile }) {
             </label>
             <Field
               name="capacity"
-              label="Concurrent jobs"
+              label="Concurrent projects"
               type="number"
               min={1}
               max={20}
@@ -275,7 +274,9 @@ export function Availability({ profile }: { profile: Profile }) {
           </div>
           <small>
             Leave the end time blank for all-day availability. These hours
-            override your profile description for Quick Jobs.
+            override your profile description for Quick Jobs. Travel between
+            known areas is estimated at 40 km/h. Confirm the route before
+            agreeing.
           </small>
           <div className="actions">
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => (
@@ -294,9 +295,7 @@ export function Availability({ profile }: { profile: Profile }) {
     </section>
   );
 }
-const future = (n: number) =>
-  localDate(new Date(Date.now() + 60000 * n).toISOString());
-function images(photos: string[] = []) {
+export function images(photos: string[] = []) {
   return (
     <div className="actions">
       {photos.map((id, i) =>
@@ -319,7 +318,7 @@ function images(photos: string[] = []) {
     </div>
   );
 }
-function Brief({ t }: { t: Terms }) {
+export function Brief({ t }: { t: Terms }) {
   return (
     <div className="stack">
       <Summary t={t} />
@@ -340,366 +339,7 @@ function Brief({ t }: { t: Terms }) {
     </div>
   );
 }
-export function QuickEditor({ post }: { post?: Post }) {
-  const { s, act, busy } = useApp(),
-    t = post?.terms;
-  const [scope, describe] = useState(t?.scope || ""),
-    [category, choose] = useState(t?.category || "Photography"),
-    [skills, pick] = useState(t?.skills || ""),
-    [mode, work] = useState(t?.mode || "On-site");
-  const [point, set] = useState<Point | undefined>(
-    s.searches?.find((x) => x.post === post?.id)?.point,
-  );
-  const [area, town] = useState(t?.area || s.me?.client?.area || ""),
-    [suburb, place] = useState(t?.suburb || "");
-  const [photos, upload] = useState<string[]>(post?.id ? t?.photos || [] : []),
-    [error, warn] = useState(""),
-    [reading, read] = useState(false);
-  const [review, preview] = useState<Record<string, string>>();
-  const tip = suggest(scope);
-  function save(v: Record<string, string>, draft = false) {
-    return act(
-      "jobs",
-      {
-        ...v,
-        photos,
-        kind: "quick",
-        point,
-        id: post?.id,
-        version: post?.version,
-        draft,
-        start: iso(v.start),
-        expires: iso(v.expires),
-      },
-      "/jobs/:id",
-    );
-  }
-  return (
-    <Page
-      title={review ? "Review your request" : "Quick job"}
-      sub={
-        review
-          ? "Check the details before we start matching."
-          : "Describe the work and choose who can respond."
-      }
-    >
-      <div hidden={!!review}>
-        <form
-          className="card stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const v = Object.fromEntries(
-              new FormData(e.currentTarget),
-            ) as Record<string, string>;
-            if ((e.nativeEvent as SubmitEvent).submitter?.id === "draft")
-              void save(v, true);
-            else {
-              preview(v);
-              window.scrollTo(0, 0);
-            }
-          }}
-        >
-          <Field
-            name="title"
-            label="Job title"
-            hint="Restaurant menu photos"
-            val={t?.title}
-          />
-          <label>
-            Description and deliverables
-            <textarea
-              name="scope"
-              required
-              maxLength={6000}
-              value={scope}
-              onChange={(e) => describe(e.target.value)}
-              placeholder="What should the professional do?"
-            />
-          </label>
-          {tip.skills.length > 0 && (
-            <div className="qtip stack">
-              <strong>
-                <Sparkles /> Suggested from your description
-              </strong>
-              <p>
-                {[tip.category, ...tip.skills, tip.mode, tip.suburb, tip.town]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  if (tip.category) choose(tip.category);
-                  pick(tip.skills.join(", "));
-                  if (tip.town) {
-                    town(tip.town);
-                    place(tip.suburb || "");
-                    set(undefined);
-                  }
-                  if (tip.mode) work(tip.mode);
-                }}
-              >
-                Use suggestions
-              </button>
-            </div>
-          )}
-          <label>
-            Category
-            <select
-              name="category"
-              value={category}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
-          <SkillPicker
-            key={skills}
-            category={category}
-            required
-            initial={skills}
-            label="Required skills · all must match"
-          />
-          <div className="grid">
-            <Field
-              name="cents"
-              label="Your offer · USD"
-              type="number"
-              val={t && t.cents / 100}
-            />
-            <Field
-              name="price"
-              label="Pricing"
-              options={["Negotiable", "Fixed"]}
-              val={t?.price}
-            />
-          </div>
-          <label>
-            Work mode
-            <select
-              name="mode"
-              value={mode}
-              onChange={(e) => work(e.target.value)}
-            >
-              <option>On-site</option>
-              <option>Remote</option>
-            </select>
-          </label>
-          {mode === "On-site" ? (
-            <>
-              <small>
-                Use approximate areas. Share private meeting details in chat
-                only after hiring.
-              </small>
-              <label>
-                Town or city
-                <input
-                  name="area"
-                  required
-                  value={area}
-                  onChange={(e) => {
-                    town(e.target.value);
-                    set(undefined);
-                  }}
-                />
-              </label>
-              <label>
-                Suburb or rural area
-                <input
-                  name="suburb"
-                  value={suburb}
-                  onChange={(e) => {
-                    place(e.target.value);
-                    set(undefined);
-                  }}
-                />
-              </label>
-              <Location value={point} update={set} />
-              <Field
-                name="radius"
-                type="number"
-                min={1}
-                max={500}
-                val={t?.radius || 25}
-                label="Maximum travel radius · km"
-              />
-            </>
-          ) : (
-            <input name="area" type="hidden" value="Remote" />
-          )}
-          <Field
-            name="start"
-            type="datetime-local"
-            label="Preferred start · CAT"
-            val={post?.id && t?.start ? localDate(t.start) : future(60)}
-          />
-          <Field
-            name="expires"
-            type="datetime-local"
-            label="Respond by · CAT, within 24 hours and before start"
-            val={
-              post?.id && Date.parse(post.expires) > s.now
-                ? localDate(post.expires)
-                : future(30)
-            }
-          />
-          <div className="grid">
-            <Field
-              name="duration"
-              type="number"
-              min={5}
-              max={43200}
-              label="Duration · minutes"
-              val={t?.duration || 60}
-            />
-            <Field
-              name="urgency"
-              label="Urgency"
-              options={["Today", "Urgent", "Scheduled"]}
-              val={t?.urgency}
-            />
-          </div>
-          <Field
-            name="delivery"
-            label="Expected completion"
-            val={t?.delivery || "By the end of the session"}
-          />
-          <Field
-            name="experience"
-            type="number"
-            min={0}
-            max={9999}
-            label="Minimum completed jobs in category"
-            val={t?.experience || 0}
-          />
-          <Field
-            name="qualification"
-            optional
-            label="Required qualification · optional exact profile entry"
-            val={t?.qualification}
-          />
-          <Field
-            name="instructions"
-            optional
-            label="Instructions and notes"
-            val={t?.instructions}
-          />
-          <Field
-            name="revisions"
-            type="number"
-            min={0}
-            max={20}
-            val={t?.revisions ?? 0}
-            label="Included revisions"
-          />
-          <Field
-            name="exclusions"
-            optional
-            label="Exclusions"
-            val={t?.exclusions}
-          />
-          <Field
-            name="flexibility"
-            optional
-            label="Timing flexibility"
-            val={t?.flexibility}
-          />
-          {!s.privateStage && (
-            <label>
-              Reference photos · up to 3
-              <input
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp"
-                onChange={async (e) => {
-                  const files = Array.from(e.target.files || []);
-                  warn("");
-                  read(true);
-                  try {
-                    if (files.length > 3) throw Error();
-                    upload(
-                      await Promise.all(
-                        files.map(async (file) => {
-                          const img = await createImageBitmap(file),
-                            canvas = document.createElement("canvas"),
-                            scale = Math.min(
-                              1024 / Math.max(img.width, img.height),
-                              1,
-                            );
-                          canvas.width = img.width * scale;
-                          canvas.height = img.height * scale;
-                          canvas
-                            .getContext("2d")!
-                            .drawImage(img, 0, 0, canvas.width, canvas.height);
-                          img.close();
-                          const data = canvas
-                            .toDataURL("image/jpeg", 0.72)
-                            .split(",")[1];
-                          if (data.length > 900000) throw Error();
-                          return data;
-                        }),
-                      ),
-                    );
-                  } catch {
-                    warn(
-                      "Choose up to three smaller JPEG, PNG or WebP photos.",
-                    );
-                  } finally {
-                    read(false);
-                  }
-                }}
-              />
-            </label>
-          )}
-          {error && <small role="alert">{error}</small>}
-          {photos.length > 0 && (
-            <>
-              {images(photos)}
-              <button type="button" onClick={() => upload([])}>
-                Remove photos
-              </button>
-            </>
-          )}
-          <button className="btn" disabled={busy || reading}>
-            Review request <ArrowRight />
-          </button>
-          <button id="draft" disabled={busy || reading}>
-            Save as draft
-          </button>
-        </form>
-      </div>
-      {review && (
-        <article className="card stack">
-          <h3>{review.title}</h3>
-          <Brief
-            t={
-              {
-                ...review,
-                photos,
-                start: iso(review.start),
-                cents: Number(review.cents) * 100,
-              } as unknown as Terms
-            }
-          />
-          <strong>Respond by {date(iso(review.expires))}</strong>
-          {point && mode === "On-site" && (
-            <small>Using your approximate location</small>
-          )}
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() => void save(review)}
-          >
-            Find available professionals <ArrowRight />
-          </button>
-          <button onClick={() => preview(undefined)}>Edit request</button>
-        </article>
-      )}
-    </Page>
-  );
-}
+export { QuickEditor } from "./QuickWizard";
 function Sheet({
   title,
   close,
@@ -754,10 +394,41 @@ function TermsCard({ o, own }: { o: Offer; own: boolean }) {
       </small>
       <p>{o.scope}</p>
       <small>
-        {o.details?.start && date(o.details.start)} · {o.delivery}{" "}
-        {o.eta && " · ETA " + o.eta}
+        {o.details?.plan?.immediate
+          ? "Immediately"
+          : o.details?.start && date(o.details.start)}{" "}
+        · {o.delivery} {o.eta && " · ETA " + o.eta}
       </small>
+      {o.details?.plan && (
+        <div className="stack">
+          <small>
+            {workText(o.details.plan)} · {o.details.plan.revisions} revisions
+          </small>
+          <small>
+            {[
+              o.details.plan.materials,
+              o.details.plan.transport,
+              o.details.plan.deliveryDeadline &&
+                date(o.details.plan.deliveryDeadline),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+          {o.details.plan.items?.map((x, i) => (
+            <div key={i} className="between">
+              {x.label}
+              <b>{money(x.cents)}</b>
+            </div>
+          ))}
+        </div>
+      )}
       <Extras d={o.details} />
+      <TabDownload
+        path={"exports/" + o.id}
+        filename={"Basqo-quotation-" + o.id + ".pdf"}
+      >
+        Download quotation PDF
+      </TabDownload>
       {o.agreed && <b>Terms accepted · {date(o.agreed)}</b>}
     </div>
   );
@@ -779,6 +450,24 @@ export function Negotiation({
     mine = offer?.author === s.me?.id;
   const d = offer?.details,
     base = { post: p.id, version: p.version, id: offer?.id };
+  const prior = d?.plan || t;
+  const [items, setItems] = useState(prior.items || []),
+    [duration, setDuration] = useState(prior.duration || 60),
+    [type, setType] = useState(
+      prior.durationType === "To be agreed"
+        ? "Appointment"
+        : prior.durationType || "Appointment",
+    );
+  const total = items.reduce((n, x) => n + x.cents, 0);
+  const now = t.startMode === "Immediately";
+  const defaultStart =
+    now && (!d || prior.immediate)
+      ? ""
+      : localDate(
+          Date.parse(prior.start) > s.now
+            ? prior.start
+            : stamp(s.now + 15 * minute),
+        );
   const review = view === "hire";
   const canConfirm = buyer && offer && (!mine || offer.agreed);
   const initial = view === "accept";
@@ -796,8 +485,12 @@ export function Negotiation({
         {p.terms.title} · {buyer ? offer?.name : p.name}
       </p>
       <small>
-        Original offer · {money(t.cents)} · {t.price}
+        Original offer · {budget(t)} · {t.price}
       </small>
+      <details>
+        <summary>Original scope and schedule</summary>
+        <Brief t={t} />
+      </details>
       {offer && (
         <>
           <TermsCard
@@ -812,7 +505,14 @@ export function Negotiation({
       )}
       {review ? (
         <>
-          <Brief t={t} />
+          <Brief
+            t={{
+              ...prior,
+              cents: offer?.cents || t.cents,
+              proposal: offer?.scope,
+              delivery: offer?.delivery || t.delivery,
+            }}
+          />
           <p>
             Confirming reserves this time and closes all other offers. Settle
             the agreed total directly with the professional.
@@ -845,20 +545,93 @@ export function Negotiation({
                     ...base,
                     ...v,
                     start: iso(v.start),
-                    cents:
-                      initial || t.price === "Fixed" ? t.cents / 100 : v.cents,
+                    duration,
+                    durationType: type,
+                    items,
+                    deliveryDeadline: iso(v.deliveryDeadline),
+                    delivery:
+                      type === "Project delivery"
+                        ? durationText(duration)
+                        : v.delivery,
+                    deliveryMinutes:
+                      type === "Project delivery"
+                        ? duration
+                        : prior.durationType === "Project delivery"
+                          ? 0
+                          : prior.deliveryMinutes,
+                    cents: items.length
+                      ? total / 100
+                      : initial || t.price === "Fixed"
+                        ? t.cents / 100
+                        : v.cents,
                   })
                 )
                   close();
               }}
             >
-              {t.price !== "Fixed" && !initial && (
+              {!items.length && t.price !== "Fixed" && !initial && (
                 <Field
                   label="Total price · USD"
                   type="number"
                   name="cents"
-                  val={(offer?.cents || t.cents) / 100}
+                  val={offer ? offer.cents / 100 : t.cents ? t.cents / 100 : ""}
                 />
+              )}
+              {items.map((x, i) => (
+                <div key={i} className="qtip stack">
+                  <label>
+                    Item
+                    <input
+                      required
+                      value={x.label}
+                      maxLength={160}
+                      onChange={(e) =>
+                        setItems(
+                          items.map((v, j) =>
+                            i === j ? { ...v, label: e.target.value } : v,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
+                  <label>
+                    Amount · USD
+                    <input
+                      required
+                      type="number"
+                      min=".01"
+                      step=".01"
+                      value={x.cents ? x.cents / 100 : ""}
+                      onChange={(e) =>
+                        setItems(
+                          items.map((v, j) =>
+                            i === j
+                              ? {
+                                  ...v,
+                                  cents: Math.round(+e.target.value * 100),
+                                }
+                              : v,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setItems(items.filter((_, j) => j !== i))}
+                  >
+                    Remove line
+                  </button>
+                </div>
+              ))}
+              {!!items.length && <b>Total · {money(total)}</b>}
+              {!initial && items.length < 40 && (
+                <button
+                  type="button"
+                  onClick={() => setItems([...items, { label: "", cents: 0 }])}
+                >
+                  + Add quotation item
+                </button>
               )}
               <Field
                 name="eta"
@@ -870,14 +643,66 @@ export function Negotiation({
               <Field
                 name="start"
                 type="datetime-local"
-                label="Proposed start · CAT"
-                val={localDate(d?.start || t.start)}
+                label={
+                  now
+                    ? "Proposed start · CAT (blank for immediate)"
+                    : "Proposed start · CAT"
+                }
+                optional={now}
+                val={defaultStart}
+              />
+              <label>
+                Expected duration
+                <select
+                  value={type}
+                  onChange={(e) => setType(e.target.value as typeof type)}
+                >
+                  {kinds.slice(0, 3).map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+              <Portions
+                label="Proposed duration"
+                value={duration}
+                set={setDuration}
               />
               <Field
-                name="delivery"
-                label="Estimated completion"
-                val={offer?.delivery || t.delivery}
+                name="deliveryDeadline"
+                label="Delivery deadline · CAT"
+                type="datetime-local"
+                val={localDate(prior.deliveryDeadline)}
+                optional
               />
+              <Field
+                name="revisions"
+                label="Revisions"
+                type="number"
+                min={0}
+                max={20}
+                val={prior.revisions}
+              />
+              <Field
+                name="materials"
+                label="Materials"
+                optional
+                val={prior.materials}
+              />
+              <Field
+                name="transport"
+                label="Transport"
+                optional
+                val={prior.transport}
+              />
+              {type === "Project delivery" ? (
+                <small>Estimated completion · {durationText(duration)}</small>
+              ) : (
+                <Field
+                  name="delivery"
+                  label="Estimated completion"
+                  val={offer?.delivery || t.delivery}
+                />
+              )}
               <Field
                 name="scope"
                 label="Included services"
@@ -909,8 +734,11 @@ export function Negotiation({
                 type="number"
                 label="Valid for minutes · capped by job deadline"
                 min={1}
-                max={1440}
-                val={30}
+                max={5256000}
+                val={Math.max(
+                  1,
+                  Math.ceil((Date.parse(p.expires) - s.now) / minute),
+                )}
               />
             </Form>
           )}
@@ -1007,15 +835,56 @@ export function QuickJob({ p }: { p: Post }) {
       {label}
     </Action>
   );
+  function difference(o: Offer, index: number) {
+    const prev = offers
+      .slice(index + 1)
+      .find((x) => x.provider === o.provider && x.version === o.version);
+    const prior = prev?.details?.plan || t,
+      next = o.details?.plan || t;
+    const changes = [
+      "start",
+      "duration",
+      "durationType",
+      "deliveryDeadline",
+      "materials",
+      "transport",
+      "revisions",
+      "items",
+    ].filter(
+      (k) =>
+        JSON.stringify(prior[k as keyof Terms]) !==
+        JSON.stringify(next[k as keyof Terms]),
+    );
+    if (o.scope !== (prev?.scope || t.scope)) changes.push("scope");
+    if (o.delivery !== (prev?.delivery || t.delivery)) changes.push("delivery");
+    for (const key of [
+      "conditions",
+      "costs",
+      "note",
+      "question",
+      "equipment",
+    ] as const)
+      if ((o.details?.[key] || "") !== (prev?.details?.[key] || ""))
+        changes.push(key);
+    return (
+      <strong>
+        {prev ? money(prev.cents) : budget(t)} → {money(o.cents)}{" "}
+        {changes.length ? " · Changed " + changes.join(", ") : ""}
+      </strong>
+    );
+  }
   const history = offers.length > 0 && (
     <details className="card">
       <summary>Negotiation history · {offers.length}</summary>
-      {offers.map((o) => (
-        <TermsCard
-          key={o.id}
-          o={{ ...o, name: o.author === p.owner ? p.name : o.name }}
-          own={o.author === me.id}
-        />
+      {offers.map((o, i) => (
+        <div key={o.id}>
+          {difference(o, i)}
+          <TermsCard
+            key={o.id}
+            o={{ ...o, name: o.author === p.owner ? p.name : o.name }}
+            own={o.author === me.id}
+          />
+        </div>
       ))}
     </details>
   );
@@ -1051,8 +920,33 @@ export function QuickJob({ p }: { p: Post }) {
           </div>
           <div className="between">
             <small>Your offer · {t.price}</small>
-            <h3>{money(t.cents)}</h3>
+            <h3>{budget(t)}</h3>
           </div>
+          <small>
+            {startText(t, date)} · {workText(t)}
+          </small>
+          <details>
+            <summary>Adjust search period</summary>
+            <Form
+              label="Update search"
+              submit={(v) =>
+                act("search-window", { ...data, minutes: v.minutes })
+              }
+            >
+              <Field
+                type="number"
+                name="minutes"
+                min={1}
+                max={5256000}
+                label="Minutes from now"
+                val={Math.ceil((Date.parse(p.expires) - s.now) / minute)}
+              />
+              <small>
+                Current offers may expire sooner. Extensions do not renew
+                existing quotes.
+              </small>
+            </Form>
+          </details>
           {active.length > 0 ? (
             <div className="qcounts" aria-live="polite">
               {[
@@ -1103,7 +997,11 @@ export function QuickJob({ p }: { p: Post }) {
               Open agreement
             </Link>
           )}
-          {!buyer && <p>Requested by {p.name}</p>}
+          {!buyer && (
+            <p>
+              Requested by {p.name} · {p.hires || 0} completed hires
+            </p>
+          )}
           {own && (
             <div className="qtip">
               <b>{own.reasons.join(" · ")}</b>
@@ -1130,14 +1028,23 @@ export function QuickJob({ p }: { p: Post }) {
       )}
       {!buyer && own && current && !pending.length && (
         <div className="card stack">
-          <button className="btn" onClick={() => open({ view: "accept" })}>
-            Accept offered price
-          </button>
+          {t.cents > 0 &&
+            !["Hourly rate", "Daily rate", "Budget range"].includes(
+              t.pricing || "",
+            ) && (
+              <button className="btn" onClick={() => open({ view: "accept" })}>
+                Accept offered price
+              </button>
+            )}
           <button
             className="btn outline"
             onClick={() => open({ view: "counter" })}
           >
-            {t.price === "Fixed" ? "Suggest other terms" : "Make counteroffer"}
+            {!t.cents
+              ? "Send quotation"
+              : t.price === "Fixed"
+                ? "Suggest other terms"
+                : "Make counteroffer"}
           </button>
           {own.considering ? (
             <small>Considering until {date(own.considering)}</small>
@@ -1195,6 +1102,18 @@ export function QuickJob({ p }: { p: Post }) {
                 </strong>
                 <h2>{money(o.cents)}</h2>
               </div>
+              <small>
+                {buyer && person && (
+                  <>
+                    {person.completed} completed jobs ·{" "}
+                    {person.response != null
+                      ? "Average reply " +
+                        (person.response || "under 1") +
+                        " min"
+                      : "No response history"}
+                  </>
+                )}
+              </small>
               <Extras d={o.details} />
               <small>
                 <Clock />{" "}
@@ -1248,6 +1167,16 @@ export function QuickJob({ p }: { p: Post }) {
         </details>
       )}
       {history}
+      {buyer && (
+        <div className="actions">
+          <Link to={"/jobs/" + p.id + "/repost"}>Duplicate as new draft</Link>
+          <Action path="saved" data={{ id: p.id }}>
+            {s.saved.includes(p.id)
+              ? "Unsave request"
+              : "Save frequent request"}
+          </Action>
+        </div>
+      )}
       <div className="actions">
         {buyer && (
           <TabDownload

@@ -1,3 +1,12 @@
+import { Display, translate } from "./display";
+import { Progress, type Visit, type Step } from "./Progress";
+import {
+  workText,
+  startText,
+  budget,
+  conditions,
+  durationText,
+} from "./schedule";
 import { prepareTab, tabFetch, subscribe, TabImage, TabDownload } from "./tab";
 import {
   PublicLayout,
@@ -95,12 +104,17 @@ import "@fontsource-variable/dm-sans";
 import "./style.css";
 const Legacy = lazy(() => import("./legacy"));
 type Person = {
+  completed: number;
+  response: number | null;
   id: string;
   name: string;
   provider: Profile;
   available: string;
 };
 type State = {
+  visits: Visit[];
+  steps: Step[];
+  drafts: string[];
   assets: { id: string; owner: string; bucket: string; post: string | null }[];
   preferences?: { chime: boolean; buzz: boolean };
   changed: { title: string; id: string; version: number }[];
@@ -159,7 +173,13 @@ type Report = { id: string; subject: string; body: string; decision: string };
 type Data = Record<string, unknown>;
 type Fields = Record<string, string>;
 const cache = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchInterval: 20000 } },
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchInterval: () =>
+        document.documentElement.dataset.low ? 90000 : 20000,
+    },
+  },
 });
 export async function api(path: string, body?: Data) {
   const res = await tabFetch(
@@ -521,6 +541,11 @@ function Cards({ posts }: { posts: Post[] }) {
               {p.name} · {t.mode} · {t.area}
             </small>
             <p className="clip">{t.scope}</p>
+            {p.kind === "quick" && (
+              <small>
+                {startText(t, date)} · {workText(t)}
+              </small>
+            )}
             {!!t.skills && (
               <div className="skillTags">
                 {skillList(t.skills)
@@ -538,7 +563,7 @@ function Cards({ posts }: { posts: Post[] }) {
               </small>
             )}
             <div className="between">
-              <strong>{money(t.cents)}</strong>
+              <strong>{budget(t)}</strong>
               <ArrowUpRight />
             </div>
           </Link>
@@ -851,20 +876,12 @@ function Editor({ kind, post }: { kind: string; post?: Post }) {
                 optional={!quick}
                 val={localDate(t?.start)}
               />
-              {quick && (
-                <Field
-                  name="expires"
-                  label="Respond by · CAT (within 24 hours)"
-                  type="datetime-local"
-                  val={localDate(post?.expires)}
-                />
-              )}
               <Field
                 name="duration"
                 label="Duration in minutes"
                 type="number"
                 min={5}
-                max={43200}
+                max={5256000}
                 val={t?.duration || 60}
               />
               <Field
@@ -906,6 +923,17 @@ function Editor({ kind, post }: { kind: string; post?: Post }) {
             optional
             val={t?.exclusions}
           />
+          {!service && (
+            <label className="qday">
+              <input
+                type="checkbox"
+                name="allowSharing"
+                value="yes"
+                defaultChecked={t?.allowSharing}
+              />
+              Allow sharing this public job on WhatsApp
+            </label>
+          )}
           {service && (
             <>
               {Array.from({ length: count }, (_, i) => (
@@ -987,7 +1015,7 @@ export function Summary({ t }: { t: Terms }) {
     <div className="stack">
       <div className="between">
         <span className="pill">{t.category}</span>
-        <h3>{money(t.cents)}</h3>
+        <h3>{budget(t)}</h3>
       </div>
       <p>{t.scope}</p>
       {t.proposal && t.proposal !== t.scope && (
@@ -1002,9 +1030,32 @@ export function Summary({ t }: { t: Terms }) {
       </small>
       {t.start && (
         <small>
-          <Clock /> {date(t.start)} · {t.duration} min
+          <Clock /> {startText(t, date)} · {workText(t)}
         </small>
       )}
+      {t.pricing && (
+        <small>
+          {t.pricing}
+          {t.proposal ? " · Agreed total" : ""}
+        </small>
+      )}
+      {t.deliveryDeadline && <small>Due · {date(t.deliveryDeadline)}</small>}
+      {conditions(t).map((v, i) => (
+        <small key={i}>{v}</small>
+      ))}
+      {t.items?.map((item, i) => (
+        <div className="between" key={i}>
+          <span>{item.label}</span>
+          <b>{money(item.cents)}</b>
+        </div>
+      ))}
+      {t.milestones?.map((m, i) => (
+        <small key={i}>
+          {m.title} · {date(m.due)} · {m.description} · {m.deliverables}{" "}
+          {m.value ? money(m.value) : ""}
+        </small>
+      ))}
+      {t.proposal && t.instructions && <p>{t.instructions}</p>}
       {t.flexibility && <p>{t.flexibility}</p>}
       <strong>Delivery · {t.delivery}</strong>
       <small>
@@ -1073,7 +1124,9 @@ export function Timer({ expires }: { expires: string }) {
   return (
     <div className="pill pulse">
       {left > 0
-        ? Math.floor(left / 60) + "m " + (left % 60) + "s left"
+        ? left >= 3600
+          ? durationText(Math.ceil(left / 60)) + " left"
+          : Math.floor(left / 60) + "m " + (left % 60) + "s left"
         : "Response time ended"}
     </div>
   );
@@ -1112,6 +1165,31 @@ function Listing({ p }: { p: Post }) {
       <div className="split even">
         <div className="card stack">
           <Summary t={t} />
+          {p.status === "open" &&
+            !p.target &&
+            (service || (t.allowSharing && p.kind === "standard")) && (
+              <a
+                href={
+                  "https://wa.me/?text=" +
+                  encodeURIComponent(
+                    translate(
+                      "en",
+                      service
+                        ? "Explore this service on Basqo"
+                        : "View this public job on Basqo",
+                    ) +
+                      " " +
+                      location.origin +
+                      (service ? "/services/" : "/jobs/") +
+                      p.id,
+                  )
+                }
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Share on WhatsApp
+              </a>
+            )}
           {quick && <Timer expires={p.expires} />}
           {service && (
             <>
@@ -1486,6 +1564,12 @@ function Workspace({ o }: { o: State["orders"][number] }) {
           <section className="card stack">
             <span className="pill">{o.status}</span>
             <Summary t={o.terms} />
+            <Progress o={o} />
+            {buyer && o.status === "completed" && o.terms.details && (
+              <Link to={"/jobs/" + o.post + "/repost?rehire=" + o.provider}>
+                Rehire this provider
+              </Link>
+            )}
             <PDF id={id} />
             {!buyer && o.status === "agreed" && action("start", "Start work")}
             {!buyer &&
@@ -2065,6 +2149,7 @@ function Account() {
       sub={me.email ?? me.phone ?? undefined}
     >
       <AlertSettings />
+      <Display />
       {me[me.marketplace_role] && !s.privateStage && (
         <div className="card stack">
           <Gallery owner={me.id} edit />
@@ -2435,86 +2520,100 @@ function Screen() {
           </Empty>
         ) : (
           <div className="grid">
-            {people.map(({ id, name, provider: p, available }) => (
-              <div className="card stack" key={id}>
-                <Gallery owner={id} />
-                <span className="bubble">{name.slice(0, 2).toUpperCase()}</span>
-                <Link to={"/people/" + id}>
-                  <h3>{name}</h3>
-                </Link>
-                <strong>
-                  {p.title || p.category} · From {money(p.rate)} {p.unit}
-                </strong>
-                <small>
-                  {p.type || "Individual"} · {p.category}
-                </small>
-                <p>{p.bio}</p>
-                {p.services && <small>{p.services}</small>}
-                {p.description && <p>{p.description}</p>}
-                {p.qualifications && <small>{p.qualifications}</small>}
-                <small>
-                  {p.mode} · {p.area} · {p.languages}
-                </small>
-                <div className="skillTags">
-                  {skillList(p.skills).map((skill) => (
-                    <Link
-                      className="skillChip"
-                      key={skill}
-                      to={
-                        (side === "provider" ? "/jobs?q=" : "/people?q=") +
-                        encodeURIComponent(skill)
-                      }
-                    >
-                      {skill}
-                    </Link>
-                  ))}
-                </div>
-                <small>{p.schedule}</small>
-                <p>{p.portfolio}</p>
-                {Date.parse(available) > s.now && <Timer expires={available} />}
-                <Reviews uid={id} />
-                <Cards
-                  posts={s.posts.filter(
-                    (v) =>
-                      v.kind === "service" &&
-                      v.owner === id &&
-                      v.status === "open",
+            {people.map(
+              ({ id, name, provider: p, available, completed, response }) => (
+                <div className="card stack" key={id}>
+                  <Gallery owner={id} />
+                  <span className="bubble">
+                    {name.slice(0, 2).toUpperCase()}
+                  </span>
+                  <Link to={"/people/" + id}>
+                    <h3>{name}</h3>
+                  </Link>
+                  <strong>
+                    {p.title || p.category} · From {money(p.rate)} {p.unit}
+                  </strong>
+                  <small>
+                    {p.type || "Individual"} · {p.category}
+                  </small>
+                  <p>{p.bio}</p>
+                  {p.services && <small>{p.services}</small>}
+                  {p.description && <p>{p.description}</p>}
+                  {p.qualifications && <small>{p.qualifications}</small>}
+                  <small>
+                    {p.mode} · {p.area} · {p.languages}
+                  </small>
+                  <div className="skillTags">
+                    {skillList(p.skills).map((skill) => (
+                      <Link
+                        className="skillChip"
+                        key={skill}
+                        to={
+                          (side === "provider" ? "/jobs?q=" : "/people?q=") +
+                          encodeURIComponent(skill)
+                        }
+                      >
+                        {skill}
+                      </Link>
+                    ))}
+                  </div>
+                  <small>{p.schedule}</small>
+                  <small>
+                    {completed ? completed + " completed jobs" : "New to Basqo"}
+                    {response != null
+                      ? " · Average response " +
+                        (response || "under 1") +
+                        " min"
+                      : ""}
+                  </small>
+                  <p>{p.portfolio}</p>
+                  {Date.parse(available) > s.now && (
+                    <Timer expires={available} />
                   )}
-                />
-                {me && me.id !== id && (
-                  <>
-                    {me.marketplace_role === "client" && (
-                      <Action path="favorite" data={{ id }}>
-                        {s.favorites.includes(id)
-                          ? "Remove saved provider"
-                          : "Save provider"}
-                      </Action>
+                  <Reviews uid={id} />
+                  <Cards
+                    posts={s.posts.filter(
+                      (v) =>
+                        v.kind === "service" &&
+                        v.owner === id &&
+                        v.status === "open",
                     )}
-                    {me.marketplace_role === "client" && q.get("job") && (
-                      <Action
-                        path="invite"
-                        data={{ id: q.get("job"), target: id }}
-                        to={"/jobs/" + q.get("job")}
-                      >
-                        Invite to job
-                      </Action>
-                    )}
-                    {!s.blocks.includes(id) ? (
-                      <Action
-                        path="block"
-                        data={{ id }}
-                        ask="Block new work and chat with this provider?"
-                      >
-                        Block
-                      </Action>
-                    ) : (
-                      "Blocked"
-                    )}
-                    <ReportForm subject={id} />
-                  </>
-                )}
-              </div>
-            ))}
+                  />
+                  {me && me.id !== id && (
+                    <>
+                      {me.marketplace_role === "client" && (
+                        <Action path="favorite" data={{ id }}>
+                          {s.favorites.includes(id)
+                            ? "Remove saved provider"
+                            : "Save provider"}
+                        </Action>
+                      )}
+                      {me.marketplace_role === "client" && q.get("job") && (
+                        <Action
+                          path="invite"
+                          data={{ id: q.get("job"), target: id }}
+                          to={"/jobs/" + q.get("job")}
+                        >
+                          Invite to job
+                        </Action>
+                      )}
+                      {!s.blocks.includes(id) ? (
+                        <Action
+                          path="block"
+                          data={{ id }}
+                          ask="Block new work and chat with this provider?"
+                        >
+                          Block
+                        </Action>
+                      ) : (
+                        "Blocked"
+                      )}
+                      <ReportForm subject={id} />
+                    </>
+                  )}
+                </div>
+              ),
+            )}
           </div>
         )}
       </Page>
@@ -2552,7 +2651,11 @@ function Screen() {
         if (!edit) return <QuickJob p={p} />;
         if (p.owner === me.id)
           return (
-            <QuickEditor post={edit === "repost" ? { ...p, id: "" } : p} />
+            <QuickEditor
+              key={id + edit}
+              copy={edit === "repost" ? id : undefined}
+              post={edit === "repost" ? { ...p, id: "" } : p}
+            />
           );
       }
       if (p && !edit) return <Listing p={p} />;
@@ -2784,25 +2887,34 @@ function App() {
         ) : (
           <PublicLayout s={s} />
         ))}
-      {error && error !== duplicateNotice && (
-        <div className="toast" role="alert">
-          {error}
-          {(["client", "provider"] as const).map(
-            (side) =>
-              error === wrongPortal(side) && (
-                <Link
-                  style={{ color: "#dfff78" }}
-                  key={side}
-                  to={"/login/" + side}
-                >
-                  {" "}
-                  Open {side} sign in
-                </Link>
-              ),
-          )}
-          <button onClick={() => setError("")}>Dismiss</button>
-        </div>
-      )}
+      {error &&
+        error !== duplicateNotice &&
+        !(
+          loc.pathname === "/jobs/new/quick" ||
+          s?.posts.some(
+            (p) =>
+              p.kind === "quick" &&
+              loc.pathname.startsWith("/jobs/" + p.id + "/"),
+          )
+        ) && (
+          <div className="toast" role="alert">
+            {error}
+            {(["client", "provider"] as const).map(
+              (side) =>
+                error === wrongPortal(side) && (
+                  <Link
+                    style={{ color: "#dfff78" }}
+                    key={side}
+                    to={"/login/" + side}
+                  >
+                    {" "}
+                    Open {side} sign in
+                  </Link>
+                ),
+            )}
+            <button onClick={() => setError("")}>Dismiss</button>
+          </div>
+        )}
       <main>
         {loc.pathname !== "/" && (
           <button

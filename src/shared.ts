@@ -25,7 +25,7 @@ export type Profile = {
   schedule: string;
   portfolio: string;
 };
-export type Terms = {
+export type Terms = Partial<import("./schedule").Schedule> & {
   title: string;
   scope: string;
   category: string;
@@ -42,6 +42,7 @@ export type Terms = {
   packages?: { title: string; cents: number; scope: string }[];
   suburb?: string;
   radius?: number;
+  allowSharing?: boolean;
   price?: string;
   urgency?: string;
   qualification?: string;
@@ -53,6 +54,7 @@ export type Terms = {
   eta?: string;
 };
 export type Post = {
+  hires?: number;
   id: string;
   owner: string;
   kind: string;
