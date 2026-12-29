@@ -53,6 +53,7 @@ async function setup(page: Page, provider: boolean) {
       schedule: "Daily",
     });
   else await call("profile/client", common);
+  return call;
 }
 test("mobile Quick Jobs · separate authenticated sessions", async ({
   browser,
@@ -322,4 +323,184 @@ test("flexible remote project · mobile draft recovery in a different device tim
   await page.getByText(/Resume unfinished request/).click();
   await expect(page.locator("[name=title]")).toHaveValue("Another website");
   await context.close();
+});
+
+test("owner menu and live removal across two mobile portals", async ({
+  browser,
+}) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({
+    viewport: { width: 375, height: 850 },
+  });
+  const client = await ctx.newPage(),
+    provider = await ctx.newPage();
+  const post = await setup(client, false),
+    work = await setup(provider, true);
+  const run = "Restaurant menu photography";
+  const brief = {
+    title: run,
+    category: "Photography",
+    scope: "Restaurant menu",
+    area: "Avondale",
+    mode: "On-site",
+    skills: "Food photography",
+    delivery: "Digital files",
+    cents: 250,
+    revisions: 1,
+    kind: "quick",
+    duration: 120,
+    startMode: "Immediately",
+    durationType: "Appointment",
+    responseMinutes: 15,
+  };
+  await work("availability", { minutes: 120, area: "Avondale" });
+  const { id } = await post("jobs", brief);
+  await work("offers", {
+    post: id,
+    version: 1,
+    cents: 260,
+    scope: brief.scope,
+    delivery: brief.delivery,
+  });
+  await provider.goto("/provider/quick-jobs");
+  await expect(provider.getByRole("heading", { name: run })).toBeVisible();
+  await expect(
+    provider.getByRole("button", { name: "Manage " + run }),
+  ).toHaveCount(0);
+  await client.goto("/jobs/" + id);
+  const menu = async (title: string, action: string) => {
+    await client
+      .getByRole("button", { name: "Manage " + title, exact: true })
+      .click();
+    await client
+      .getByRole("group", { name: "Listing actions" })
+      .getByRole("button", { name: action, exact: true })
+      .click();
+  };
+  const confirm = async (label: string) =>
+    client
+      .getByRole("dialog")
+      .getByRole("button", { name: label, exact: true })
+      .click();
+  await menu(run, "Delete");
+  const modal = client.getByRole("dialog");
+  await expect(modal).toContainText("Delete this job?");
+  await expect(modal).toContainText("Affected offers1");
+  await confirm("Cancel");
+  await expect(modal).toHaveCount(0);
+  await menu(run, "Delete");
+  await client.screenshot({ path: "test-results/delete-job.png" });
+  await confirm("Delete job");
+  await expect(
+    client.getByText("Job moved to Recently Deleted.", { exact: false }),
+  ).toBeVisible();
+  await expect(provider.getByRole("heading", { name: run })).toHaveCount(0, {
+    timeout: 6000,
+  });
+  await client.getByRole("button", { name: "Undo" }).click();
+  await expect(client.getByText("Restored to drafts.")).toBeVisible();
+  await client.reload();
+  await expect(
+    client.locator(".libraryRow").filter({ hasText: run }),
+  ).toContainText("Draft");
+  await expect(provider.getByRole("heading", { name: run })).toHaveCount(0);
+  const regular = {
+    ...brief,
+    kind: "standard",
+    mode: "Remote",
+    area: "Nationwide",
+    title: "Website Developer",
+    category: "Web & tech",
+    scope: "Business website",
+    skills: "Web development",
+  };
+  const web = await post("jobs", regular);
+  await post("listings", {
+    action: "cancel",
+    items: [{ id: web.id, version: 1 }],
+  });
+  await post("jobs", {
+    ...regular,
+    title: "Brand identity design",
+    cents: 120,
+    draft: true,
+  });
+  await post("jobs", { ...regular, title: "Mobile app design", cents: 180 });
+  await client.reload();
+  const tab = async (name: string) =>
+    (client.viewportSize()?.width || 0) <= 700
+      ? client.getByLabel("Choose listing status").selectOption(name)
+      : client
+          .locator(".collectionTabs")
+          .getByRole("button", { name: new RegExp("^" + name + " ") })
+          .click();
+  await tab("Cancelled");
+  expect(
+    await client
+      .locator(".collectionTabs button")
+      .evaluateAll((buttons) =>
+        buttons.every((b) => b.scrollWidth <= b.clientWidth + 1),
+      ),
+  ).toBeTruthy();
+  await client
+    .getByRole("button", { name: "Manage Website Developer" })
+    .click();
+  await expect(client.locator(".listingMenu")).toContainText("Repost");
+  await client.screenshot({
+    animations: "disabled",
+    path: "test-results/manage-mobile.png",
+  });
+  expect(
+    await client.evaluate(() => document.documentElement.scrollWidth),
+  ).toBe(375);
+  await client.keyboard.press("Escape");
+  await client.getByText(/Clear all cancelled jobs/).click();
+  await confirm("Delete job");
+  await client.reload();
+  await tab("Recently deleted");
+  await expect(client.locator(".libraryRow")).toContainText(
+    "Website Developer",
+  );
+  await client.getByText("Empty Recently Deleted").click();
+  await confirm("Permanently delete job");
+  await expect(client.locator(".libraryRow")).toHaveCount(0);
+  await tab("All jobs");
+  await client.setViewportSize({ width: 1320, height: 880 });
+  await client.getByLabel("Search listings").fill("design");
+  await expect(client.locator(".libraryRow")).toHaveCount(2);
+  await client.getByLabel("Search listings").fill("");
+  await client.getByLabel("Search listings").blur();
+  await client.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await client.screenshot({ path: "test-results/manage-desktop.png" });
+  await client.getByLabel("Select Brand identity design").check();
+  await client.getByLabel("Select Mobile app design").check();
+  await client.getByText("Delete selected").click();
+  await confirm("Delete 2 jobs");
+  await tab("Recently deleted");
+  await client.getByText("Select all").click();
+  await client.getByText("Restore selected").click();
+  await confirm("Restore 2 jobs");
+  await tab("Drafts");
+  await expect(client.locator(".libraryRow")).toHaveCount(3);
+  const service = await work("services", {
+    ...regular,
+    kind: "service",
+    title: "Photography package",
+  });
+  await provider.goto("/provider/services");
+  await provider
+    .getByRole("button", { name: "Manage Photography package" })
+    .click();
+  await provider
+    .locator(".listingMenu")
+    .getByText("Delete", { exact: true })
+    .click();
+  await provider
+    .locator("dialog")
+    .getByText("Delete service", { exact: true })
+    .click();
+  await expect(provider.locator(".libraryRow")).toHaveCount(0);
+  await provider.goto("/services/" + service.id);
+  await expect(provider.getByText(/no longer available/)).toBeVisible();
+  await ctx.close();
 });

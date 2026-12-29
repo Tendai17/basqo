@@ -31,3 +31,11 @@ Use the local test server for automated journeys. Live publication sends real in
 - Optional location uses a rounded grid or selected town centres and straight-line distance. Without both points it uses the stated service area. The schedule allows travel between known physical bookings using town or suburb centres and an estimated speed of 40 km/h. The provider confirms the actual route and ETA. The optional map loads OpenStreetMap tiles on demand. Review tile usage policy and capacity before scaling.
 - In-app notices use authenticated event streams and polling. For optional background Web Push set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT in the Render secret settings. Use an operator-controlled key pair and a mailto or HTTPS contact. Never put the private key in client code. Enable alerts on the device under Account. Push payloads hold only a notice identifier. Sound and vibration depend on browser permissions and device support.
 - Monitor open search volume, query latency and storage for private attachments. The worker currently rechecks active providers against each open job. Test sustained load before enlarging the service area.
+
+## Managing listings
+
+Owners can use My jobs or My services to cancel, archive or remove listings. Removing an open request closes pending offers and invitations under the same row lock used by hiring. An active agreement must go through the order cancellation process. Removing a service also closes pending requests for that service. Providers can withdraw proposals and hide their own inactive responses from their history.
+
+Undo and Restore return listings to drafts. They never restart matching. Where the original listing belongs to a transaction, restoration creates a separate draft. Private invitations return as standard drafts without a recipient.
+
+Recently deleted allows recovery for 30 days from deletion. The app checks on startup and hourly while running, processing up to 100 listings and 100 autosaves per pass. Recovery ends at the deadline even when the service sleeps. Permanent removal clears the listing content, retires eligible media and keeps the ID for agreements and audit records. Autosaved drafts are removed outright. Order records, payment and dispute evidence, reviews and accepted agreement files remain available.

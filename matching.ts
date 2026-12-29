@@ -301,7 +301,7 @@ export async function tick(pool: Pool, signal: (uid: string) => void) {
     await c.query("begin");
     const q = engine(c, changes);
     const jobs = await c.query(
-      `select p.* from posts p where kind='quick' and status='open' order by p.id for update skip locked`,
+      `select p.* from posts p where kind='quick' and status='open' and deleted_at is null and archived_at is null order by p.id for update skip locked`,
     );
     for (const p of jobs.rows) {
       if (+p.expires <= Date.now()) {

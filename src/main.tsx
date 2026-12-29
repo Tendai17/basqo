@@ -1,3 +1,10 @@
+import {
+  Management,
+  OwnerMenu,
+  Library,
+  Proposals,
+  statusOf,
+} from "./Listings";
 import { Display, translate } from "./display";
 import { Progress, type Visit, type Step } from "./Progress";
 import {
@@ -112,6 +119,8 @@ type Person = {
   available: string;
 };
 type State = {
+  library: Post[];
+  draftCards: Post[];
   visits: Visit[];
   steps: Step[];
   drafts: string[];
@@ -525,48 +534,50 @@ function Cards({ posts }: { posts: Post[] }) {
               ? candidates.find((x) => x.provider === me.id && x.post === p.id)
               : match(t, me.provider, +new Date(me.available) > Date.now()));
         return (
-          <Link
-            className="card stack"
-            key={p.id}
-            to={(p.kind === "service" ? "/services/" : "/jobs/") + p.id}
-          >
-            <div className="between">
-              <Icon name={t.category} />
-              <span className="pill">
-                {p.kind} · {p.status}
-              </span>
-            </div>
-            <h3>{t.title}</h3>
-            <small>
-              {p.name} · {t.mode} · {t.area}
-            </small>
-            <p className="clip">{t.scope}</p>
-            {p.kind === "quick" && (
-              <small>
-                {startText(t, date)} · {workText(t)}
-              </small>
-            )}
-            {!!t.skills && (
-              <div className="skillTags">
-                {skillList(t.skills)
-                  .slice(0, 3)
-                  .map((skill) => (
-                    <span key={skill} className="skillChip active">
-                      {skill}
-                    </span>
-                  ))}
+          <div className="managedCard" key={p.id}>
+            <Link
+              className="card stack"
+              to={(p.kind === "service" ? "/services/" : "/jobs/") + p.id}
+            >
+              <div className="between">
+                <Icon name={t.category} />
+                <span className="pill">
+                  {p.kind} · {p.status}
+                </span>
               </div>
-            )}
-            {m && (
+              <h3>{t.title}</h3>
               <small>
-                {m.score}% match · {m.reasons.join(" · ")}
+                {p.name} · {t.mode} · {t.area}
               </small>
-            )}
-            <div className="between">
-              <strong>{budget(t)}</strong>
-              <ArrowUpRight />
-            </div>
-          </Link>
+              <p className="clip">{t.scope}</p>
+              {p.kind === "quick" && (
+                <small>
+                  {startText(t, date)} · {workText(t)}
+                </small>
+              )}
+              {!!t.skills && (
+                <div className="skillTags">
+                  {skillList(t.skills)
+                    .slice(0, 3)
+                    .map((skill) => (
+                      <span key={skill} className="skillChip active">
+                        {skill}
+                      </span>
+                    ))}
+                </div>
+              )}
+              {m && (
+                <small>
+                  {m.score}% match · {m.reasons.join(" · ")}
+                </small>
+              )}
+              <div className="between">
+                <strong>{budget(t)}</strong>
+                <ArrowUpRight />
+              </div>
+            </Link>
+            <OwnerMenu p={p} />
+          </div>
         );
       })}
     </div>
@@ -1164,6 +1175,14 @@ function Listing({ p }: { p: Post }) {
     <Page wide title={t.title} sub={p.name + " · " + p.kind + " · " + p.status}>
       <div className="split even">
         <div className="card stack">
+          {own && (
+            <div className="between">
+              <strong>
+                {statusOf(p, s) === "Drafts" ? "Draft" : statusOf(p, s)}
+              </strong>
+              <OwnerMenu p={p} />
+            </div>
+          )}
           <Summary t={t} />
           {p.status === "open" &&
             !p.target &&
@@ -1234,8 +1253,7 @@ function Listing({ p }: { p: Post }) {
                   {quick && manage("convert", "Convert to standard")}
                 </>
               )}
-              {!["closed", "filled"].includes(p.status) &&
-                manage("closed", "Close")}
+
               {p.status === "closed" && !p.target && (
                 <A to={location.pathname + "/repost"}>Repost</A>
               )}
@@ -2379,30 +2397,12 @@ function Screen() {
     return <Gate role={section} />;
   if (side && section === side) {
     if (!me?.[side]) return <Gate role={side} />;
-    const own = s.posts.filter((p) => p.owner === me.id);
-    if (side === "client" && id === "jobs")
-      return (
-        <Page wide title="My jobs">
-          <A to="/jobs/new/standard">Post a job</A>
-          <Cards posts={own} />
-        </Page>
-      );
-    if (side === "provider" && id === "services")
-      return (
-        <Page wide title="My services">
-          <A to="/me/services/new">List a service</A>
-          <Cards posts={own} />
-        </Page>
-      );
+    if (side === "client" && id === "jobs") return <Library />;
+    if (side === "provider" && id === "services") return <Library service />;
     if (side === "provider" && id === "proposals")
       return (
         <Page wide title="Proposals">
-          <Cards
-            posts={s.posts.filter(
-              (p) =>
-                p.target === me.id || s.offers.some((o) => o.post === p.id),
-            )}
-          />
+          <Proposals />
         </Page>
       );
     if (side === "provider" && id === "work")
@@ -2649,7 +2649,10 @@ function Screen() {
         return <Navigate replace to={homeFor(me.marketplace_role)} />;
       if (p?.kind === "quick" && me) {
         if (!edit) return <QuickJob p={p} />;
-        if (p.owner === me.id)
+        if (
+          p.owner === me.id &&
+          (!s.orders.some((o) => o.post === p.id) || edit === "repost")
+        )
           return (
             <QuickEditor
               key={id + edit}
@@ -2659,7 +2662,20 @@ function Screen() {
           );
       }
       if (p && !edit) return <Listing p={p} />;
-      if (p && p.owner === me?.id && edit)
+      if (!p && me)
+        return (
+          <Empty>
+            This listing is no longer available.{" "}
+            <Link to={homeFor(me.marketplace_role)}>Back to dashboard</Link>
+          </Empty>
+        );
+      if (
+        p &&
+        p.owner === me?.id &&
+        edit &&
+        !p.target &&
+        (!s.orders.some((o) => o.post === p.id) || edit === "repost")
+      )
         return (
           <Editor
             kind={p.kind}
@@ -2936,7 +2952,9 @@ function App() {
               </div>
             )}
             {me?.marketplace_role && <LiveNotices key={me.id} />}
-            <Screen key={loc.key} />
+            <Management key={me?.id || "visitor"}>
+              <Screen key={loc.key} />
+            </Management>
           </C.Provider>
         ) : (
           <Empty>

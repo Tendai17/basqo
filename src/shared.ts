@@ -54,6 +54,11 @@ export type Terms = Partial<import("./schedule").Schedule> & {
   eta?: string;
 };
 export type Post = {
+  deleted_at?: string;
+  archived_at?: string;
+  source?: string;
+  slot?: string;
+  autosave?: boolean;
   hires?: number;
   id: string;
   owner: string;

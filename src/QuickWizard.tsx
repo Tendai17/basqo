@@ -164,7 +164,11 @@ type Draft = ReturnType<typeof initial>;
 export function QuickEditor({ post, copy }: { post?: Post; copy?: string }) {
   const { s, act, busy, error } = useApp(),
     go = useNavigate(),
-    slot = "quick-draft/" + (copy ? "copy-" + copy : post?.id || "new");
+    draftSlot = new URLSearchParams(location.search).get("draft") || undefined,
+    draftId = useRef<string | undefined>(undefined),
+    slot = draftSlot
+      ? "quick-draft/draft-" + draftSlot
+      : "quick-draft/" + (copy ? "copy-" + copy : post?.id || "new");
   const [d, set] = useState(() =>
     initial(
       post,
@@ -241,7 +245,9 @@ export function QuickEditor({ post, copy }: { post?: Post; copy?: string }) {
     status("Saving…");
     queue.current = queue.current.then(async () => {
       try {
-        await api(slot, { payload: state });
+        draftId.current = (
+          await api(slot, { payload: state, draftId: draftId.current })
+        ).draft_id;
         status("Draft saved");
         return true;
       } catch {
@@ -256,6 +262,7 @@ export function QuickEditor({ post, copy }: { post?: Post; copy?: string }) {
     api(slot)
       .then((r) => {
         if (!live) return;
+        draftId.current = r.draft_id;
         if (r.payload && r.payload.version === post?.version) {
           set((v) => ({
             ...v,
@@ -503,7 +510,13 @@ export function QuickEditor({ post, copy }: { post?: Post; copy?: string }) {
     if (d.step < 4) return goto(d.step + 1);
     publishing.current = true;
     await queue.current;
-    if (!(await act("jobs", payload, "/jobs/:id"))) {
+    if (
+      !(await act(
+        "jobs",
+        { ...payload, draftSlot, draftId: draftId.current },
+        "/jobs/:id",
+      ))
+    ) {
       publishing.current = false;
       requestAnimationFrame(() =>
         document

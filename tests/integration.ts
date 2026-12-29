@@ -1,44 +1,8 @@
+import { account } from "./account.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { PDFDocument } from "pdf-lib";
 const origin = "http://localhost:3100";
-function account() {
-  let cookie = "";
-  const tab = crypto.randomUUID();
-  return async (
-    path: string,
-    data?: object,
-    status = 200,
-    key = crypto.randomUUID(),
-  ) => {
-    const res = await fetch(origin + "/api/" + path, {
-      method: data ? "POST" : "GET",
-      headers: {
-        origin,
-        cookie,
-        "X-Basqo": "1",
-        "X-Basqo-Tab": tab,
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: JSON.stringify(data),
-    });
-    cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
-    if (res.status !== status)
-      throw Error(
-        path +
-          " expected " +
-          status +
-          " got " +
-          res.status +
-          " " +
-          (await res.text()).slice(0, 150),
-      );
-    return res.headers.get("content-type")?.includes("json")
-      ? res.json()
-      : Buffer.from(await res.arrayBuffer());
-  };
-}
 const c = account(),
   a = account(),
   b = account(),
@@ -196,6 +160,16 @@ await c("reviews", { id, action: "review", body: "Great", rating: 5 });
 await c("reviews", { id, action: "review", body: "Great", rating: 5 }, 409);
 await c("payments", { id, action: "report" });
 await provider("payments", { id, action: "confirm" });
+await c("listings", { action: "archive", items: [{ id: post, version: 1 }] });
+assert.ok(
+  (await c("state")).library.some((x: { id: string }) => x.id === post),
+);
+assert.equal(
+  (await provider("state")).orders.find((o: { id: string }) => o.id === id)
+    .status,
+  "completed",
+);
+await c("files/" + file);
 console.log(
   "Concurrency, long PDF, delivery, file privacy, reviews and reports passed",
 );
@@ -211,6 +185,11 @@ await a("availability", { minutes: 60 });
 const quick = await a("offers", { ...bid, post: job.id, eta: "10 min" });
 const hire = await c("accept", { post: job.id, id: quick.id, version: 1 });
 await c("orders", { id: hire.id, action: "dispute", body: "Issue" });
+await c(
+  "listings",
+  { action: "delete", items: [{ id: job.id, version: 1 }] },
+  409,
+);
 const service = await a("services", { ...terms, kind: "service" });
 const image = await a("media", {
   bucket: "service-images",
@@ -233,6 +212,11 @@ const request = {
 };
 const req = await c("requests", request);
 await a("offers", { post: req.id, version: 1 });
+await a(
+  "listings",
+  { action: "delete", items: [{ id: service.id, version: 1 }] },
+  409,
+);
 const inquiry = await c("requests", {
   ...request,
   start: later(800),
@@ -943,3 +927,5 @@ try {
     );
   }
 }
+
+await import("./management.ts");

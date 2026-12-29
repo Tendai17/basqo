@@ -145,6 +145,39 @@ try {
       anonymous: false,
     });
   }
+  await db.query("set local role basqo_runtime");
+  const post = (
+    await db.query(
+      "select id,owner from basqo.posts where status='open' limit 1",
+    )
+  ).rows[0];
+  const remove =
+    "update basqo.posts set status='closed',deleted_at=now(),deleted_by=owner where id=$1";
+  await db.query("savepoint unauthorized");
+  await assert.rejects(db.query(remove, [post.id]), { code: "42501" });
+  await db.query("rollback to unauthorized");
+  await db.query("select set_config('basqo.listing_actor',$1,true)", [
+    post.owner,
+  ]);
+  assert.equal((await db.query(remove, [post.id])).rowCount, 1);
+  await db.query(
+    "insert into basqo.quick_drafts(uid,slot,payload) values($1,'new','{}')",
+    [post.owner],
+  );
+  await db.query(
+    "select set_config('basqo.listing_actor',gen_random_uuid()::text,true)",
+  );
+  assert.equal(
+    (await db.query("select * from basqo.quick_drafts")).rowCount,
+    0,
+  );
+  const restore =
+    "update basqo.posts set status='draft',deleted_at=null,deleted_by=null,restored_at=now() where id=$1";
+  assert.equal((await db.query(restore, [post.id])).rowCount, 0);
+  await db.query("select set_config('basqo.listing_actor',$1,true)", [
+    post.owner,
+  ]);
+  assert.equal((await db.query(restore, [post.id])).rowCount, 1);
   await db.query("set local role authenticated");
   assert.equal((await db.query("select * from public.profiles")).rowCount, 0);
   assert.equal(

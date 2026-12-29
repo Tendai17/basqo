@@ -89,4 +89,16 @@ if (
       ) +
       "commit;",
   );
+if (
+  !(await pool.query("select to_regclass('basqo.post_retention') ready"))
+    .rows[0].ready
+)
+  await pool.query(
+    "begin;" +
+      readFileSync(
+        "supabase/migrations/20261229124933_listing_management.sql",
+        "utf8",
+      ) +
+      "commit;",
+  );
 await pool.end();

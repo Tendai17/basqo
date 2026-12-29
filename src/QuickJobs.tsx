@@ -1,3 +1,4 @@
+import { OwnerMenu, statusOf } from "./Listings";
 import {
   durationText,
   kinds,
@@ -895,12 +896,15 @@ export function QuickJob({ p }: { p: Post }) {
         <span className="qlabel">
           <Zap /> QUICK JOB
         </span>
-        {buyer && current ? (
-          manage("closed", "Cancel")
+        {buyer ? (
+          <div className="actions">
+            <small>{statusOf(p, s)}</small>
+            <OwnerMenu p={p} />
+          </div>
         ) : current ? (
           <Timer expires={own?.deadline || p.expires} />
         ) : (
-          <span className="pill">{p.status}</span>
+          <span className="pill">{statusOf(p, s)}</span>
         )}
       </div>
       {!online && (

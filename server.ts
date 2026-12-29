@@ -1,3 +1,4 @@
+import { manage, retention } from "./listings.ts";
 import { readFileSync } from "node:fs";
 import { publishPlan, proposePlan } from "./planning.ts";
 import { dates, minute, stamp, fixed, closingLimit } from "./src/schedule.ts";
@@ -473,6 +474,33 @@ app.use("/api", async (r, res) => {
       ["separate", "claim", "role", "switch", "portal"].includes(route)
     )
       throw new Failure("Account type is permanent.", 403);
+    if (uid)
+      await rows("select set_config('basqo.listing_actor',$1,true)", uid);
+    if (write && path === "listings") {
+      ensure(
+        uid && me.verified && me.marketplace_role,
+        "Sign in to manage listings.",
+        403,
+      );
+      return manage(c, uid, me.marketplace_role, b, changes);
+    }
+    if (write && path === "hide-offer") {
+      ensure(
+        uid && me.marketplace_role === "provider",
+        "Only your own proposals can be hidden.",
+        403,
+      );
+      ensure(
+        await one(
+          "update offers set provider_hidden_at=now() where id=$1 and provider=$2 and status in ('withdrawn','declined','passed','expired','stale') returning post",
+          id.parse(b.id),
+          uid,
+        ),
+        "Only concluded proposals can be hidden.",
+      );
+      changes.add(uid);
+      return {};
+    }
     if (!write && route === "media") {
       const asset = await one(
         `select m.id from public.media_assets m join accounts a on a.id=m.owner where m.id=$1 and not m.retired and a.active and (m.owner=$2 or (a.provider is not null and m.bucket in ('avatars','company-logos','portfolios')) or (m.bucket='service-images' and exists(select from posts p where p.id=m.post and p.kind='service' and p.owner=a.id and p.status='open')))`,
@@ -484,7 +512,7 @@ app.use("/api", async (r, res) => {
       return media.serve(asset.id);
     }
     const publicView = await rows(
-      `select p.*,(select count(*)::int from orders where buyer=p.owner and status='completed') hires,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where a.marketplace_role is not null and (p.owner=$1 or p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and (p.kind<>'quick' or version=p.version))) order by created desc,p.id`,
+      `select p.id,p.owner,p.kind,p.terms,p.target,p.status,p.created,p.expires,p.version,p.source,(select count(*)::int from orders where buyer=p.owner and status='completed') hires,coalesce(case when p.kind='service' then a.provider->>'name' else a.client->>'name' end,a.name) as name,(select count(*)::int from offers where post=p.id and status='pending' and expires>now()) responses from posts p join accounts a on a.id=p.owner where p.deleted_at is null and p.archived_at is null and a.marketplace_role is not null and (p.owner=$1 or (p.status<>'draft' and (p.target=$1 or (active and (p.kind<>'quick' or exists(select from candidates k where k.post=p.id and k.version=p.version and k.provider=$1 and k.notified is not null and k.deadline>now() and k.state in ('notified','viewed','delivered','considering','offered'))) and p.status='open' and p.target is null and (expires is null or expires>now())) or exists(select 1 from offers where post=p.id and provider=$1 and provider_hidden_at is null and (p.kind<>'quick' or version=p.version))))) order by created desc,p.id`,
       uid,
     );
     if (!write && path === "state") {
@@ -550,15 +578,28 @@ app.use("/api", async (r, res) => {
                 uid,
               ),
         candidates: await rows(
-          `select k.* from candidates k join posts p on p.id=k.post and p.version=k.version where p.owner=$1 or (k.provider=$1 and k.notified is not null)`,
+          `select k.* from candidates k join posts p on p.id=k.post and p.version=k.version where p.deleted_at is null and p.archived_at is null and (p.owner=$1 or (k.provider=$1 and k.notified is not null))`,
           uid,
         ),
         searches: await rows(
-          "select j.* from searches j join posts p on p.id=j.post where p.owner=$1",
+          "select j.* from searches j join posts p on p.id=j.post where p.owner=$1 and p.deleted_at is null and p.archived_at is null",
+          uid,
+        ),
+        library: await rows(
+          "select p.*,0 as responses from posts p where owner=$1 and (deleted_at is not null or archived_at is not null) and purged_at is null order by created desc",
+          uid,
+        ),
+        draftCards: await rows(
+          `select draft_id id,uid as owner,slot,version,true autosave,updated as created,deleted_at,archived_at,'draft' status,'quick' kind,0 as responses,
+          jsonb_build_object('title',coalesce(nullif(payload->>'title',''),'Untitled Quick Job'),'scope',payload->>'scope','category',payload->>'category','mode',payload->>'mode','area',payload->>'area','pricing',payload->>'pricing','cents',case when payload->>'cents' ~ '^[0-9]{1,7}([.][0-9]{1,2})?$' then round((payload->>'cents')::numeric*100) else 0 end) terms
+          from quick_drafts where uid=$1 order by updated desc`,
           uid,
         ),
         drafts: (
-          await rows("select slot from quick_drafts where uid=$1", uid)
+          await rows(
+            "select slot from quick_drafts where uid=$1 and deleted_at is null and archived_at is null",
+            uid,
+          )
         ).map((x) => x.slot),
         visits: await rows(
           "select v.* from service_visits v join orders o on o.id=v.order_id where $1 in (o.buyer,o.provider) order by starts_at",
@@ -573,19 +614,22 @@ app.use("/api", async (r, res) => {
           uid,
         ),
         offers: await rows(
-          "select o.*,coalesce(a.provider->>'name',a.name) as name from offers o join accounts a on a.id=o.provider join posts p on p.id=o.post where o.provider=$1 or p.owner=$1 order by o.created desc",
+          "select o.*,coalesce(a.provider->>'name',a.name) as name from offers o join accounts a on a.id=o.provider join posts p on p.id=o.post where (o.provider=$1 and o.provider_hidden_at is null or p.owner=$1) and ((p.deleted_at is null and p.archived_at is null) or o.status='accepted') order by o.created desc",
           uid,
         ),
         notices: await rows(
-          "select * from notices where uid=$1 order by created desc limit 100",
+          "select * from notices n where uid=$1 and not exists(select from posts p where n.path in ('/jobs/'||p.id,'/services/'||p.id) and (p.deleted_at is not null or p.archived_at is not null)) order by created desc limit 100",
           uid,
         ),
         favorites: (
           await rows("select provider from saved_providers where uid=$1", uid)
         ).map((x) => x.provider),
-        saved: (await rows("select post from saved where uid=$1", uid)).map(
-          (x) => x.post,
-        ),
+        saved: (
+          await rows(
+            "select post from saved join posts on posts.id=saved.post where uid=$1 and deleted_at is null and archived_at is null",
+            uid,
+          )
+        ).map((x) => x.post),
         blocks: (await rows("select target from blocks where uid=$1", uid)).map(
           (x) => x.target,
         ),
@@ -661,7 +705,7 @@ app.use("/api", async (r, res) => {
         uid,
       );
       const quote = await one(
-        "select f.*,p.terms,p.owner from offers f join posts p on p.id=f.post where f.id=$1 and $2 in(f.provider,p.owner)",
+        "select f.*,p.terms,p.owner from offers f join posts p on p.id=f.post where f.id=$1 and $2 in(f.provider,p.owner) and (p.purged_at is null or f.status='accepted')",
         resource,
         uid,
       );
@@ -740,16 +784,17 @@ app.use("/api", async (r, res) => {
     }
     if (route === "quick-draft") {
       ensure(me.marketplace_role === "client", "Client drafts only.", 403);
-      const slot =
-        resource === "new"
+      const slot = resource?.startsWith("draft-")
+        ? "draft-" + id.parse(resource.slice(6))
+        : resource === "new"
           ? "new"
           : resource?.startsWith("copy-")
             ? "copy-" + id.parse(resource.slice(5))
             : id.parse(resource);
-      if (slot !== "new")
+      if (slot !== "new" && !slot.startsWith("draft-"))
         ensure(
           await one(
-            "select 1 from posts where kind='quick' and owner=$1 and id=$2",
+            "select 1 from posts where kind='quick' and owner=$1 and id=$2 and deleted_at is null and archived_at is null",
             uid,
             slot.replace(/^copy-/, ""),
           ),
@@ -759,30 +804,35 @@ app.use("/api", async (r, res) => {
       if (!write)
         return (
           (await one(
-            "select payload,updated from quick_drafts where uid=$1 and slot=$2",
+            "select payload,updated,draft_id from quick_drafts where uid=$1 and slot=$2 and deleted_at is null and archived_at is null",
             uid,
             slot,
           )) || {}
         );
-      if (b.remove)
-        await rows(
-          "delete from quick_drafts where uid=$1 and slot=$2",
-          uid,
-          slot,
-        );
-      else {
-        ensure(
-          JSON.stringify(b.payload || {}).length < 2800000,
-          "Use smaller images.",
-        );
-        await rows(
-          "insert into quick_drafts(uid,slot,payload) values($1,$2,$3) on conflict(uid,slot) do update set payload=excluded.payload,updated=now()",
-          uid,
-          slot,
-          z.record(z.string(), z.unknown()).parse(b.payload),
-        );
-      }
-      return {};
+      ensure(!b.remove, "Use Recently deleted to remove drafts.");
+      ensure(
+        JSON.stringify(b.payload || {}).length < 2800000,
+        "Use smaller images.",
+      );
+      const payload = z.record(z.string(), z.unknown()).parse(b.payload);
+      const draft =
+        b.draftId || slot.startsWith("draft-")
+          ? await one(
+              "update quick_drafts set payload=$3,updated=now(),version=version+1 where uid=$1 and slot=$2 and draft_id=$4 and deleted_at is null and archived_at is null returning draft_id",
+              uid,
+              slot,
+              payload,
+              id.parse(b.draftId),
+            )
+          : await one(
+              "insert into quick_drafts(uid,slot,payload) values($1,$2,$3) on conflict(uid,slot) do nothing returning draft_id",
+              uid,
+              slot,
+              payload,
+            );
+      ensure(draft, "Draft changed in another tab. Reopen it from My jobs.");
+      changes.add(uid);
+      return draft;
     }
     ensure(write, "Not found", 404);
     const requireRole = (side: "client" | "provider") =>
@@ -844,7 +894,7 @@ app.use("/api", async (r, res) => {
       if (post)
         ensure(
           await one(
-            "select id from posts where owner=$1 and id=$2 and kind='service'",
+            "select id from posts where owner=$1 and id=$2 and kind='service' and deleted_at is null and archived_at is null for update",
             uid,
             post,
           ),
@@ -1127,7 +1177,7 @@ app.use("/api", async (r, res) => {
     }
     const lock = async (key: string) => {
       const p = await one(
-        "select * from posts where id=$1 for update",
+        "select * from posts where id=$1 and deleted_at is null and archived_at is null for update",
         id.parse(key),
       );
       ensure(p, "Listing unavailable.", 404);
@@ -1200,7 +1250,9 @@ app.use("/api", async (r, res) => {
             p.owner === uid &&
               p.version === b.version &&
               p.kind === "quick" &&
-              ["open", "paused", "draft", "expired"].includes(p.status),
+              ["open", "paused", "draft", "expired", "closed"].includes(
+                p.status,
+              ),
           );
           await rows(
             "update offers set status='stale' where post=$1 and status='pending'",
@@ -1272,12 +1324,21 @@ app.use("/api", async (r, res) => {
           post.id,
           location ? JSON.stringify(location) : null,
         );
-        if (b.startMode)
-          await rows(
-            "delete from quick_drafts where uid=$1 and slot=$2",
+        if (b.startMode) {
+          const slot = b.draftSlot
+            ? "draft-" + id.parse(b.draftSlot)
+            : b.id || (b.copy ? "copy-" + id.parse(b.copy) : "new");
+          const removed = await one(
+            "delete from quick_drafts where uid=$1 and slot=$2 and deleted_at is null and archived_at is null and ($3::uuid is null or draft_id=$3) returning draft_id",
             uid,
-            b.id || (b.copy ? "copy-" + id.parse(b.copy) : "new"),
+            slot,
+            b.draftId ? id.parse(b.draftId) : null,
           );
+          ensure(
+            !b.draftId || removed,
+            "This draft changed. Reopen it from My jobs.",
+          );
+        }
         await q.dispatch(post);
         return { id: post.id };
       }
@@ -1288,8 +1349,7 @@ app.use("/api", async (r, res) => {
             p.version === b.version &&
             p.status !== "filled" &&
             !p.target &&
-            p.kind === kind &&
-            p.status !== "closed",
+            p.kind === kind,
         );
         await invalidate(b.id);
         if (kind === "service")
@@ -1333,6 +1393,22 @@ app.use("/api", async (r, res) => {
         .enum(["paused", "open", "closed", "convert", "draft"])
         .parse(b.status);
       ensure(!p.target || s === "closed");
+      if (
+        s === "closed" ||
+        s === "paused" ||
+        (s === "open" && p.status === "paused")
+      )
+        return manage(
+          c,
+          uid,
+          me.marketplace_role,
+          {
+            action:
+              s === "closed" ? "cancel" : s === "paused" ? "pause" : "resume",
+            items: [{ id: p.id, version: p.version }],
+          },
+          changes,
+        );
       if (s === "convert" || s === "draft") ensure(p.kind === "quick");
       if (s === "open" && p.expires)
         ensure(
@@ -2273,6 +2349,8 @@ app.use("/api", async (r, res) => {
       res.json({ signedUrl: result.url });
       return;
     }
+    if (write && ["listings", "status"].includes(path))
+      for (const u of streams.values()) changes.add(u);
     changes.forEach(signal);
     if (
       write &&
@@ -2366,12 +2444,17 @@ const errors: express.ErrorRequestHandler = (e, _r, res, _next) => {
     });
 };
 app.use(errors);
+let nextRetention = 0;
 let working = false;
 async function worker() {
   if (working) return;
   working = true;
   try {
     await tick(pool, signal);
+    if (Date.now() >= nextRetention) {
+      nextRetention = Date.now() + 3600000;
+      (await retention(pool)).forEach(signal);
+    }
     await pool.query(
       "update offers set status='expired' where status='pending' and expires<=now()",
     );
@@ -2382,7 +2465,7 @@ async function worker() {
 try {
   await pool.query("select id,onboarding from accounts limit 1");
   await pool.query("select post from searches limit 1");
-  await pool.query("select uid from quick_drafts limit 1");
+  await pool.query("select uid,deleted_at from quick_drafts limit 1");
   if (live) {
     const role = await pool.query(
       "select current_user as login,current_schema as namespace",

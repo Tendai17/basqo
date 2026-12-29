@@ -1,3 +1,4 @@
+import { OwnerMenu, draftPath, statusOf } from "./Listings";
 import { budget, startText, workText } from "./schedule";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
@@ -281,10 +282,11 @@ function RequestCard({ p, side }: { p: Post; side: Side }) {
     <article className="card stack qoffer hubCard">
       <div className="between">
         <strong>{side === "client" ? t.category : p.name}</strong>
+        <OwnerMenu p={p} />
         {live ? (
           <Timer expires={candidate?.deadline || p.expires} />
         ) : (
-          <span className="pill">{order?.status || p.status}</span>
+          <span className="pill">{order?.status || statusOf(p, s)}</span>
         )}
       </div>
       <div className="between">
@@ -472,26 +474,19 @@ export function Hub({ side }: { side: Side }) {
         </div>
       )}
       {client &&
-        s.drafts?.map((slot) => (
-          <Link
-            key={slot}
-            className="newQuick"
-            to={
-              slot === "new"
-                ? "/jobs/new/quick"
-                : slot.startsWith("copy-")
-                  ? "/jobs/" + slot.slice(5) + "/repost"
-                  : "/jobs/" + slot + "/edit"
-            }
-          >
-            Resume unfinished request
-            {slot === "new"
-              ? ""
-              : " · " +
-                (s.posts.find((p) => p.id === slot.replace(/^copy-/, ""))?.terms
-                  .title || "Quick Job")}
-          </Link>
-        ))}
+        s.draftCards
+          .filter((p) => !p.deleted_at && !p.archived_at)
+          .map((p) => (
+            <div className="between" key={p.id}>
+              <Link className="newQuick" to={draftPath(p.slot!)}>
+                Resume unfinished request · {p.terms.title}
+              </Link>
+              <OwnerMenu p={p} />
+            </div>
+          ))}
+      {client && (
+        <Link to="/client/jobs">Manage all jobs and recently deleted</Link>
+      )}
       <div className="rushTabs">
         {labels.map((name, i) => (
           <a key={name} href={"#group-" + i}>
